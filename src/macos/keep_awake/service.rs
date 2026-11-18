@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{App, Global, Task};
 
-use super::{LEASE, Policy, assertion::Assertion};
+use super::{LEASE, Policy, assertion::Assertion, lid::LidRequest};
 use crate::hc::{Core, EventLines, Stream};
 
 const RENEW_AFTER: Duration = Duration::from_secs(10);
@@ -15,6 +15,9 @@ struct Controller {
     confirmed: Option<Instant>,
     attempted: Option<Instant>,
     task: Option<Task<()>>,
+    lid: Arc<LidRequest>,
+    lid_enabled: bool,
+    lid_task: Option<Task<()>>,
 }
 
 impl Global for Controller {}
@@ -25,6 +28,8 @@ impl Controller {
         let lease = self
             .confirmed
             .and_then(|confirmed| self.policy.lease_remaining(confirmed, now));
+        self.lid
+            .set(lease.filter(|_| self.lid_enabled).map(|remaining| now + remaining));
         let Some(remaining) = lease else {
             self.hold = None;
             self.attempted = None;
@@ -94,23 +99,27 @@ impl Drop for Feed {
 struct Monitor {
     mtime: Option<SystemTime>,
     enabled: bool,
+    lid_enabled: bool,
     core: Option<Arc<Core>>,
     feed: Option<Feed>,
 }
 
 impl Monitor {
-    fn poll(&mut self) -> (bool, Option<(bool, Instant)>, bool) {
+    fn poll(&mut self) -> (bool, bool, Option<(bool, Instant)>, bool) {
         let mtime = std::fs::metadata(crate::settings::path())
             .and_then(|m| m.modified())
             .ok();
         if mtime != self.mtime {
             self.mtime = mtime;
-            self.enabled =
-                mtime.is_some() && crate::settings::load_person().is_ok_and(|p| p.keep_awake_while_agents_work);
+            let person = mtime
+                .and_then(|_| crate::settings::load_person().ok())
+                .unwrap_or_default();
+            self.enabled = person.keep_awake_while_agents_work;
+            self.lid_enabled = person.keep_awake_with_lid_closed;
         }
         if !self.enabled {
             self.feed = None;
-            return (false, None, false);
+            return (false, false, None, false);
         }
 
         if self.feed.is_none() {
@@ -128,7 +137,7 @@ impl Monitor {
         if working.is_none() {
             self.feed = None;
         }
-        (true, working, saw_idle)
+        (true, self.lid_enabled, working, saw_idle)
     }
 }
 
@@ -143,7 +152,7 @@ pub(crate) fn start(core: Arc<Core>, cx: &mut App) {
         };
         let mut previous = None;
         loop {
-            let (next, (enabled, working, saw_idle)) = cx
+            let (next, (enabled, lid_enabled, working, saw_idle)) = cx
                 .background_executor()
                 .spawn(async move {
                     let sample = monitor.poll();
@@ -152,12 +161,13 @@ pub(crate) fn start(core: Arc<Core>, cx: &mut App) {
                 .await;
             monitor = next;
             let (working, confirmed) = working.map_or((None, None), |(working, seen)| (Some(working), Some(seen)));
-            let sample = (enabled, working, confirmed);
+            let sample = (enabled, lid_enabled, working, confirmed);
             if previous != Some(sample) || (saw_idle && working == Some(true)) {
                 previous = Some(sample);
                 cx.update(|cx| {
                     let controller = cx.global_mut::<Controller>();
                     controller.policy.enable(enabled);
+                    controller.lid_enabled = lid_enabled;
                     if saw_idle {
                         controller.policy.observe(Some(false));
                     }
@@ -169,13 +179,19 @@ pub(crate) fn start(core: Arc<Core>, cx: &mut App) {
             cx.background_executor().timer(Duration::from_millis(500)).await;
         }
     });
+    let lid = Arc::new(LidRequest::default());
+    let lid_task = lid.start(cx);
     cx.set_global(Controller {
         task: Some(task),
+        lid,
+        lid_task: Some(lid_task),
         ..Controller::default()
     });
     cx.on_app_quit(|cx| {
         let controller = cx.global_mut::<Controller>();
         controller.task.take();
+        controller.lid.set(None);
+        controller.lid_task.take();
         controller.hold.take();
         async {}
     })
@@ -197,6 +213,12 @@ pub(crate) fn resume(cx: &mut App) {
         controller.attempted = None;
         controller.reconcile();
     }
+}
+
+pub(crate) fn lid_status(cx: &App) -> &'static str {
+    cx.try_global::<Controller>()
+        .filter(|controller| controller.lid_enabled)
+        .map_or("off", |controller| controller.lid.status())
 }
 
 pub(crate) fn status(cx: &App) -> &'static str {

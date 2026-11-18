@@ -757,12 +757,18 @@ export default class Settings extends View {
       .child(div().pt(12).text_size(12.5).line_height("18px").text_color(t.dim).child("Want your own sounds? Ask your agent to set sounds.done and sounds.blocked in settings.json to an MP3."))
       .when(window()?.platform === "macos", (el) => {
         const awake = this.person.keep_awake_while_agents_work === true;
+        const lid = this.person.keep_awake_with_lid_closed === true;
         return el.child(div().h(18)).child(this.row(
           t,
           "Keep awake while agents work",
-          "Prevents idle sleep during local agent work. Closing the lid can still put your Mac to sleep.",
+          "Prevents idle sleep during local agent work.",
           this.toggle(t, "st-keep-awake", awake, (_e, cx) => this.change((p) => { p.keep_awake_while_agents_work = !awake; }, cx)),
-        ));
+        )).when(awake, (el) => el.child(this.row(
+          t,
+          "Keep awake with the lid closed",
+          "Requires the administrator-installed helper. Restores sleep at 30% on battery or under serious heat. The override can bypass macOS emergency sleep while active.",
+          this.toggle(t, "st-keep-awake-lid", lid, (_e, cx) => this.change((p) => { p.keep_awake_with_lid_closed = !lid; }, cx)),
+        )));
       });
   }
 

@@ -135,9 +135,11 @@ those files or the generated guide. The app rewrites them on start.
   scrolling, including mouse reports. Set them in settings.json or the
   layout's look; the layout wins.
 - On macOS, Settings → Alerts can keep the Mac awake during local agent
-  work. `keep_awake_while_agents_work` defaults to false. Closing the lid
-  can still suspend work. `app.reset_sleep` releases the current hold and
-  `app.resume_keep_awake` resumes it. See `agent_keep_awake` in `herdr-app status`.
+  work. `keep_awake_while_agents_work` defaults to false. An independently
+  opt-in `keep_awake_with_lid_closed` requires the administrator-installed
+  helper. `app.reset_sleep` releases both holds and `app.resume_keep_awake`
+  resumes them. See `agent_keep_awake` and `agent_keep_awake_lid` in
+  `herdr-app status`.
 - Home defaults to `~/.config/herdr-app`; `HERDR_APP_HOME` selects another.
 - `worktrees.directory` in settings.json sets the shipped New worktree destination,
   e.g. `{"worktrees":{"directory":"~/Developer/worktrees"}}`. Default:

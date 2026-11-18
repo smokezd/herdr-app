@@ -1,0 +1,54 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+label=dev.herdr.lid-override
+helper="/Library/PrivilegedHelperTools/$label"
+plist="/Library/LaunchDaemons/$label.plist"
+journal="/var/db/$label"
+uid="$(id -u)"
+[[ "$(uname -s)" == Darwin && "$uid" != 0 ]] || { echo "Run as your macOS login user." >&2; exit 1; }
+
+if [[ "${1:-}" == --remove ]]; then
+    sudo -v
+    if sudo /bin/launchctl print "system/$label" >/dev/null 2>&1; then
+        sudo /bin/launchctl bootout "system/$label"
+    fi
+    if sudo /bin/test -f "$journal/restore"; then
+        sudo /usr/bin/pmset -a disablesleep 0
+        sudo /bin/rm "$journal/restore"
+    fi
+    sudo /bin/rm -f "$plist" "$helper"
+    exit
+fi
+[[ $# == 0 ]] || { echo "Usage: $0 [--remove]" >&2; exit 2; }
+if [[ -e "$plist" || -e "$helper" ]]; then
+    echo "The helper already exists. Remove it before reinstalling." >&2
+    exit 1
+fi
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+/usr/bin/swiftc -O -import-objc-header scripts/macos-lid/launch.h scripts/macos-lid/policy.swift scripts/macos-lid/daemon.swift -o "$scratch/helper"
+"$scratch/helper" --check
+cat > "$scratch/daemon.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>$helper</string><string>$uid</string></array>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>1</integer>
+  <key>Sockets</key><dict><key>Listener</key><dict>
+    <key>SockPathName</key><string>/var/run/$label.sock</string>
+    <key>SockPathMode</key><integer>438</integer>
+  </dict></dict>
+</dict></plist>
+PLIST
+/usr/bin/plutil -lint "$scratch/daemon.plist"
+sudo /usr/bin/install -d -o root -g wheel -m 0700 "$journal"
+sudo /usr/bin/install -d -o root -g wheel -m 0755 /Library/PrivilegedHelperTools
+sudo /usr/bin/install -o root -g wheel -m 0755 "$scratch/helper" "$helper"
+sudo /usr/bin/install -o root -g wheel -m 0644 "$scratch/daemon.plist" "$plist"
+sudo /bin/launchctl bootstrap system "$plist"
+echo "Installed the lid-close helper for UID $uid."

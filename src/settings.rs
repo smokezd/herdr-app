@@ -405,6 +405,7 @@ pub struct Person {
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
     pub keep_awake_while_agents_work: bool,
+    pub keep_awake_with_lid_closed: bool,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
@@ -474,6 +475,7 @@ impl Default for Person {
             copy_on_select: true,
             pane_scrollbars: true,
             keep_awake_while_agents_work: false,
+            keep_awake_with_lid_closed: false,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,

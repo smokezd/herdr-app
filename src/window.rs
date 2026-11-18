@@ -4245,6 +4245,7 @@ impl AppWindow {
             let status = {
                 let mut status = status;
                 status["agent_keep_awake"] = crate::macos::keep_awake::status(cx).into();
+                status["agent_keep_awake_lid"] = crate::macos::keep_awake::lid_status(cx).into();
                 status
             };
             return status;

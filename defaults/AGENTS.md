@@ -834,10 +834,15 @@ What's about the user, never a look:
 - `keep_awake_while_agents_work`: macOS only, off by default. Turn it on in
   Settings → Alerts to prevent idle sleep while a local terminal reports
   agent work and the app is running. The display and lock screen follow
-  macOS settings. Closing the lid can still suspend work. Use Herdr →
-  Agent Keep Awake to reset or resume. The hold expires after 35 seconds
-  without Core activity. With an app window open, `herdr-app status`
-  reports `agent_keep_awake` as `active_idle_only` while Herdr holds sleep.
+  macOS settings. Use Herdr → Agent Keep Awake to reset or resume. The hold
+  expires after 35 seconds without Core activity.
+- `keep_awake_with_lid_closed`: macOS only, separately opt in under Settings →
+  Alerts with idle keep-awake enabled. Requires the administrator-installed
+  helper. It temporarily disables system sleep while local agents work and
+  gives sleep back at 30% on battery, under serious thermal pressure, or if
+  power readings are unavailable. The override can bypass emergency sleep
+  while active. With a window open, `herdr-app status` reports the idle
+  assertion via `agent_keep_awake` and the helper via `agent_keep_awake_lid`.
 - `telemetry`: `false` stops anonymous usage data and deletes what wasn't
   sent (on when absent; Settings → Privacy shows each report word for
   word, and `telemetry()` in mods). Once a day the app sends counts:

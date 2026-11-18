@@ -5,9 +5,11 @@ const LEASE: Duration = Duration::from_secs(35);
 #[cfg(target_os = "macos")]
 mod assertion;
 #[cfg(target_os = "macos")]
+mod lid;
+#[cfg(target_os = "macos")]
 mod service;
 #[cfg(target_os = "macos")]
-pub(crate) use service::{reset, resume, start, status};
+pub(crate) use service::{lid_status, reset, resume, start, status};
 
 #[derive(Default)]
 struct Policy {
