@@ -1,10 +1,18 @@
+pub(crate) mod keep_awake;
+
 use gpui::*;
 use gpui_shell::action::ShellAction;
 
-actions!(herdr, [Quit, Hide, HideOthers, ShowAll, Settings]);
+actions!(herdr, [Quit, Hide, HideOthers, ShowAll, Settings, ResetSleep, ResumeKeepAwake]);
+
 
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    #[cfg(target_os = "macos")]
+    {
+        cx.on_action(|_: &ResetSleep, cx| keep_awake::reset(cx));
+        cx.on_action(|_: &ResumeKeepAwake, cx| keep_awake::resume(cx));
+    }
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -19,6 +27,8 @@ pub fn action(name: &str) -> Option<Box<dyn Action>> {
         "app.hide_others" => Some(Box::new(HideOthers)),
         "app.show_all" => Some(Box::new(ShowAll)),
         "app.settings" => Some(Box::new(Settings)),
+        "app.reset_sleep" => Some(Box::new(ResetSleep)),
+        "app.resume_keep_awake" => Some(Box::new(ResumeKeepAwake)),
         _ => None,
     }
 }
@@ -74,6 +84,10 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             command("Check for Updates…", "app.settings:updates"),
             MenuItem::separator(),
             command("Settings…", "app.settings"),
+            MenuItem::submenu(Menu::new("Agent Keep Awake").items([
+                command("Reset Sleep Now", "app.reset_sleep"),
+                command("Resume Keep Awake", "app.resume_keep_awake"),
+            ])),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
@@ -140,6 +154,13 @@ mod tests {
     // Not `super::*`: gpui's `test` attribute would replace the standard one.
     use super::{ShellAction, menus};
     use gpui::{Action, Keymap, Menu, MenuItem};
+
+    #[test]
+    fn keep_awake_controls_have_native_actions() {
+        use super::{ResetSleep, ResumeKeepAwake, action};
+        assert!(action("app.reset_sleep").unwrap().as_any().is::<ResetSleep>());
+        assert!(action("app.resume_keep_awake").unwrap().as_any().is::<ResumeKeepAwake>());
+    }
 
     fn actions(items: &[MenuItem], out: &mut Vec<(String, Box<dyn Action>)>) {
         for item in items {

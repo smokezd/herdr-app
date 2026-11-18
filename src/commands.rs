@@ -105,6 +105,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.zoom_reset", &[], "Back to normal size."),
     cmd("app.update", &[], "Restart into the update Herdr downloaded (your terminals keep running)."),
     cmd("app.quit", &[], "Quit (macOS)."),
+    cmd("app.reset_sleep", &[], "Release agent keep-awake for the current work (macOS)."),
+    cmd("app.resume_keep_awake", &[], "Resume agent keep-awake after a reset (macOS)."),
     cmd("app.hide", &[], "Hide the app (macOS)."),
     cmd("app.hide_others", &[], "Hide other apps (macOS)."),
     cmd("app.show_all", &[], "Show all apps (macOS)."),

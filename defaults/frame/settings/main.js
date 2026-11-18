@@ -754,7 +754,16 @@ export default class Settings extends View {
       )
       .child(this.row(t, "An agent needs you", file(sounds.blocked), this.button(t, "st-play-blocked", "Play", () => playSound("blocked"))))
       .child(this.row(t, "An agent finished", file(sounds.done), this.button(t, "st-play-done", "Play", () => playSound("done"))))
-      .child(div().pt(12).text_size(12.5).line_height("18px").text_color(t.dim).child("Want your own sounds? Ask your agent to set sounds.done and sounds.blocked in settings.json to an MP3."));
+      .child(div().pt(12).text_size(12.5).line_height("18px").text_color(t.dim).child("Want your own sounds? Ask your agent to set sounds.done and sounds.blocked in settings.json to an MP3."))
+      .when(window()?.platform === "macos", (el) => {
+        const awake = this.person.keep_awake_while_agents_work === true;
+        return el.child(div().h(18)).child(this.row(
+          t,
+          "Keep awake while agents work",
+          "Prevents idle sleep during local agent work. Closing the lid can still put your Mac to sleep.",
+          this.toggle(t, "st-keep-awake", awake, (_e, cx) => this.change((p) => { p.keep_awake_while_agents_work = !awake; }, cx)),
+        ));
+      });
   }
 
   // Updates --------------------------------------------------------------

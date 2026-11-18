@@ -404,6 +404,7 @@ pub struct Person {
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
+    pub keep_awake_while_agents_work: bool,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
@@ -472,6 +473,7 @@ impl Default for Person {
             clipboard_write: true,
             copy_on_select: true,
             pane_scrollbars: true,
+            keep_awake_while_agents_work: false,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
@@ -1074,6 +1076,14 @@ mod tests {
         let clicks = crate::layout_sync::State { theme: Some(ThemeChoice::One("ink".into())), ..Default::default() };
         clicks.apply(&mut win98);
         assert_eq!(Settings::compose(&person, &win98.look, true).theme, "ink");
+    }
+
+    #[test]
+    fn keep_awake_preference_is_opt_in() {
+        let previous: Person = serde_json::from_str(r#"{"zoom": 1.25}"#).unwrap();
+        let enabled: Person = serde_json::from_str(r#"{"keep_awake_while_agents_work": true}"#).unwrap();
+        assert!(!previous.keep_awake_while_agents_work);
+        assert!(enabled.keep_awake_while_agents_work);
     }
 
     /// The guide agents read (written to the home folder) explains every

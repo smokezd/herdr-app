@@ -3785,6 +3785,12 @@ impl AppWindow {
                 self.write_person(|p| p.zoom = zoom, window, cx);
             }
             "app.quit" => cx.quit(),
+            #[cfg(target_os = "macos")]
+            "app.reset_sleep" => crate::macos::keep_awake::reset(cx),
+            #[cfg(target_os = "macos")]
+            "app.resume_keep_awake" => crate::macos::keep_awake::resume(cx),
+            #[cfg(not(target_os = "macos"))]
+            "app.reset_sleep" | "app.resume_keep_awake" => return self.fail("agent keep-awake is available on macOS"),
             "app.update" => {
                 match crate::update::apply() {
                     Ok(true) => {}
@@ -4219,7 +4225,7 @@ impl AppWindow {
                 .chain(self.link_errors.iter().map(|(id, err)| format!("mod {id}: link.js: {err}")))
                 .chain(self.documents.iter().filter_map(|(m, s)| s.error.as_ref().map(|e| format!("layout {}: {e}", if m.is_empty() { "local" } else { m }))))
                 .collect();
-            return json!({
+            let status = json!({
                 "zoom": round(settings::zoom()),
                 "font_size": round(settings::font_size()),
                 "ui_font_size": round(settings::ui_font_size()),
@@ -4235,6 +4241,13 @@ impl AppWindow {
                 }).collect::<Vec<_>>(),
                 "errors": errors,
             });
+            #[cfg(target_os = "macos")]
+            let status = {
+                let mut status = status;
+                status["agent_keep_awake"] = crate::macos::keep_awake::status(cx).into();
+                status
+            };
+            return status;
         }
         json!({ "error": "expected { do }, { ls }, { commands } or { status }" })
     }

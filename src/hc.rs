@@ -77,6 +77,18 @@ impl EventLines {
         json!({ "terminals": live })
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub fn has_local_work(&self) -> bool {
+        let working = |report: &Value| report["state"] == "working";
+        self.terminals.iter().any(|terminal| {
+            terminal["state"] == "live"
+                && terminal["pid"].as_u64().is_some_and(|pid| pid > 0)
+                && terminal["address"].as_str().is_some_and(|address| !address.is_empty() && !address.contains('/'))
+                && (working(&terminal["status"])
+                    || terminal["records"].as_object().is_some_and(|records| records.values().any(working)))
+        })
+    }
+
     /// Parent references from cores may still use host names. All app
     /// consumers need the same addresses as the terminal records themselves.
     pub fn live_for(&self, hello: &Value, machines: &Value) -> Value {
@@ -106,6 +118,10 @@ impl EventLines {
     }
 
     pub fn push(&mut self, bytes: &[u8]) -> Pushed {
+        self.push_observing(bytes, |_| {})
+    }
+
+    pub fn push_observing(&mut self, bytes: &[u8], mut observe_terminals: impl FnMut(&Self)) -> Pushed {
         self.pending.extend_from_slice(bytes);
         let mut consumed = 0;
         let mut pushed = Pushed::default();
@@ -130,13 +146,15 @@ impl EventLines {
                     self.resynced = true;
                     pushed.docs = true;
                     pushed.terminals = true;
+                    observe_terminals(self);
                 }
                 Some("event") if p["seq"].as_u64().is_none_or(|s| s > self.seq) => {
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
                     if p["type"] == "doc" {
                         pushed.docs = true;
-                    } else {
-                        pushed.terminals |= self.apply(p);
+                    } else if self.apply(p) {
+                        pushed.terminals = true;
+                        observe_terminals(self);
                     }
                 }
                 _ => {}
@@ -488,6 +506,9 @@ impl Core {
         let channel = result["channel"].as_u64().ok_or_else(|| anyhow!("subscription returned no channel"))? as u32;
         let (tx, rx) = async_channel::unbounded();
         let mut r = self.routes.lock().unwrap();
+        if r.closed {
+            bail!("events.subscribe: lost the core");
+        }
         for item in r.early.remove(&channel).unwrap_or_default() { let _ = tx.try_send(item); }
         r.streams.insert(channel, tx);
         drop(r);
@@ -626,6 +647,44 @@ mod tests {
         }}).to_string();
         assert_eq!(connect_error(&stderr).unwrap().to_string(), "the core pipe cannot be accessed\n\nstop it with hc server stop in an elevated terminal");
         assert!(connect_error("not JSON").is_none());
+    }
+
+    #[test]
+    fn local_work_observes_idle_between_working_events_in_one_frame() {
+        let mut lines = EventLines::new(&json!({"seq": 1, "terminals": [
+            {"address": "t1", "state": "live", "pid": 42, "status": {"state": "working"}}
+        ]}));
+        let event = |seq, state| json!({"method": "event", "params": {
+            "seq": seq, "type": "status", "terminal": "t1", "data": {"status": {"state": state}}
+        }});
+        let bytes = format!("{}\n{}\n", event(2, "idle"), event(3, "working"));
+        let mut observed = Vec::new();
+        lines.push_observing(bytes.as_bytes(), |state| observed.push(state.has_local_work()));
+        assert_eq!(observed, [false, true]);
+    }
+
+    #[test]
+    fn local_work_uses_live_local_root_and_named_reports() {
+        let working = json!({"state": "working"});
+        let mut lines = EventLines::new(&json!({"terminals": [
+            {"address": "box/t1", "state": "live", "pid": 42, "status": working},
+            {"address": "t2", "state": "live", "pid": null, "status": working},
+            {"address": "t3", "state": "finished", "pid": 43, "status": working},
+            {"address": "t4", "state": "live", "pid": 44, "status": {"state": "blocked"}},
+            {"address": "t5", "state": "live", "pid": 45, "status": {"state": "idle"}}
+        ]}));
+        assert!(!lines.has_local_work());
+
+        let status = |terminal, state, records| json!({
+            "type": "status", "terminal": terminal, "data": {"status": {"state": state}, "records": records}
+        });
+        lines.apply(&status("t4", "blocked", json!({"child": working})));
+        assert!(lines.has_local_work());
+        lines.apply(&status("t5", "working", json!({})));
+        lines.apply(&status("t4", "blocked", json!({})));
+        assert!(lines.has_local_work(), "another local agent is still working");
+        lines.apply(&json!({"type": "lost", "terminal": "t5", "data": {}}));
+        assert!(!lines.has_local_work());
     }
 
     #[test]

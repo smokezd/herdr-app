@@ -699,6 +699,8 @@ The main ones:
   Other unreachable machines don't offer this.
 - Window: `window.minimize`, `window.maximize` (or back), `window.close`.
 - macOS: `app.quit`, `app.hide`, `app.hide_others`, `app.show_all`.
+  `app.reset_sleep` releases agent keep-awake until all local work ends or
+  `app.resume_keep_awake` runs.
 
 When the user runs a command without a required name (a key, a click), Herdr
 asks them. **You never get a dialog**: pass every required argument, or the
@@ -829,6 +831,13 @@ What's about the user, never a look:
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
   drags to move through it.
+- `keep_awake_while_agents_work`: macOS only, off by default. Turn it on in
+  Settings → Alerts to prevent idle sleep while a local terminal reports
+  agent work and the app is running. The display and lock screen follow
+  macOS settings. Closing the lid can still suspend work. Use Herdr →
+  Agent Keep Awake to reset or resume. The hold expires after 35 seconds
+  without Core activity. With an app window open, `herdr-app status`
+  reports `agent_keep_awake` as `active_idle_only` while Herdr holds sleep.
 - `telemetry`: `false` stops anonymous usage data and deletes what wasn't
   sent (on when absent; Settings → Privacy shows each report word for
   word, and `telemetry()` in mods). Once a day the app sends counts:

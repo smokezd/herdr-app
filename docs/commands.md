@@ -602,6 +602,18 @@ Quit (macOS).
 
 No arguments.
 
+## `app.reset_sleep`
+
+Release agent keep-awake for the current work (macOS).
+
+No arguments.
+
+## `app.resume_keep_awake`
+
+Resume agent keep-awake after a reset (macOS).
+
+No arguments.
+
 ## `app.hide`
 
 Hide the app (macOS).
