@@ -94,6 +94,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);
+    #[cfg(target_os = "macos")]
+    if args.get(1).is_some_and(|arg| arg == "lid-helper") {
+        std::process::exit(macos::keep_awake::helper_cli::cli(&args[2..]));
+    }
     #[cfg(windows)]
     if args.len() > 1 {
         attach_console();

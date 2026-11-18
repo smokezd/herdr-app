@@ -92,13 +92,17 @@ struct LidHelper {
 
         guard geteuid() == 0, CommandLine.arguments.count == 2,
               let uid = uid_t(CommandLine.arguments[1]), uid > 0 else { exit(64) }
-        let journal = URL(fileURLWithPath: "/var/db/dev.herdr.lid-override/restore")
+        let directory = "/var/db/dev.herdr.lid-override"
+        let lock = open(directory + "/lifecycle.lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
+        guard lock >= 0, flock(lock, LOCK_EX) == 0 else { exit(70) }
+        let journal = URL(fileURLWithPath: directory + "/restore")
         var sleep = SleepOverride(journal: journal,
                                   disabled: { try powerFlag("SleepDisabled") },
                                   setDisabled: setSleepDisabled,
                                   afterRestore: sleepIfUndockedAndClosed)
         // Finish a restore left by a crash before accepting any new requests.
         try sleep.restore()
+        flock(lock, LOCK_UN)
 
         var listener: Int32 = -1
         guard herdr_listener(&listener) == 0 else { exit(70) }
@@ -122,9 +126,10 @@ struct LidHelper {
             }
             let decision = policy.decision(readPower(), at: ProcessInfo.processInfo.systemUptime)
             let result: ResultCode
-            do {
-                result = try sleep.apply(decision)
-            } catch {
+            if flock(lock, LOCK_EX | LOCK_NB) == 0 {
+                defer { flock(lock, LOCK_UN) }
+                result = (try? sleep.apply(decision)) ?? .unavailable
+            } else {
                 result = .unavailable
             }
             if socket >= 0 {

@@ -5,9 +5,21 @@ import { readFile } from "node:fs/promises";
 const source = await readFile(new URL("../defaults/frame/settings/main.js", import.meta.url), "utf8");
 // settings.json as the mod sees it through readTextFile / writeTextFile.
 const disk: { raw: string | null; writes: number; fail?: string; readFail?: string; toasts: any[] } = { raw: null, writes: 0, toasts: [] };
+let helperRunning = false;
+let cancelAuthorization = false;
+const helperCalls: string[] = [];
 const values: Record<string, any> = {
   View: class {},
   appHome: () => "/home",
+  home: () => "/home",
+  exec: async (_: string, [_group, action]: string[]) => {
+    helperCalls.push(action);
+    if (action !== "status") {
+      if (cancelAuthorization) return { code: 1, stdout: "", stderr: "Authorization cancelled." };
+      helperRunning = action === "start";
+    }
+    return { code: 0, stderr: "", stdout: helperRunning ? "running\n" : "stopped\n" };
+  },
   notify: (n: any) => { disk.toasts.push(n); },
   readTextFile: async () => {
     if (disk.readFail) throw new Error(disk.readFail);
@@ -73,4 +85,29 @@ test("a settings.json that can't be read, or an edit that throws, says why", asy
   const thrown = await change("{}", () => { throw new Error("no such section"); });
   expect(disk.writes).toBe(0);
   expect(thrown.toasts).toEqual([{ title: "Cannot read settings.json", body: "no such section", level: "error" }]);
+});
+
+test("lid helper buttons refresh service status after start and stop", async () => {
+  const view = new Settings();
+  const cx = { notify: () => {} };
+  helperCalls.length = 0;
+  helperRunning = false;
+  await view.loadLidHelper();
+  expect(view.lidHelperState).toBe("stopped");
+  await view.changeLidHelper("start", cx);
+  expect(view.lidHelperState).toBe("running");
+  await view.changeLidHelper("stop", cx);
+  expect(view.lidHelperState).toBe("stopped");
+  expect(helperCalls).toEqual(["status", "start", "status", "stop", "status"]);
+});
+
+test("cancelled authorization leaves the helper controls usable", async () => {
+  const view = new Settings();
+  const cx = { notify: () => {} };
+  cancelAuthorization = true;
+  await view.changeLidHelper("start", cx);
+  cancelAuthorization = false;
+  expect(view.lidHelperError).toBe("Authorization cancelled.");
+  expect(view.lidHelperBusy).toBeNull();
+  expect(view.lidHelperState).toBe("stopped");
 });

@@ -837,8 +837,8 @@ What's about the user, never a look:
   macOS settings. Use Herdr → Agent Keep Awake to reset or resume. The hold
   expires after 35 seconds without Core activity.
 - `keep_awake_with_lid_closed`: macOS only, separately opt in under Settings →
-  Alerts with idle keep-awake enabled. Requires the administrator-installed
-  helper. It temporarily disables system sleep while local agents work and
+  Alerts with idle keep-awake enabled. Start or stop the helper in the same
+  panel. macOS asks for administrator authorization. It temporarily disables system sleep while local agents work and
   gives sleep back at 30% on battery, under serious thermal pressure, or if
   power readings are unavailable. The override can bypass emergency sleep
   while active. With a window open, `herdr-app status` reports the idle

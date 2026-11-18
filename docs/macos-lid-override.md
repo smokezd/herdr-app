@@ -1,6 +1,8 @@
 # Personal macOS lid-close override
 
-From this checkout, run `bash scripts/install-macos-lid-helper` as the logged-in user. Authorize the installation when sudo prompts. The helper runs as a system LaunchDaemon and accepts only renew or release requests from the installing user. App installation and updates are independent of helper installation.
+Open **Settings → Alerts** and click **Start Helper**. macOS asks for administrator authorization. The helper runs as a system LaunchDaemon and accepts only renew or release requests from the installing user. **Stop Helper** disables the service across reboots and restores sleep if the helper owns the override.
+
+For a Terminal fallback, run `bash scripts/install-macos-lid-helper` from this checkout as the logged-in user. Use `--stop` to stop it without removing its files.
 
 Enable both keep-awake toggles under **Settings → Alerts**. The lid override is separately off by default. While it is active, macOS can skip its emergency sleep path. Keep an awake MacBook ventilated.
 

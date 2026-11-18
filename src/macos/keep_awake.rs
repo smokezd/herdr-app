@@ -5,6 +5,8 @@ const LEASE: Duration = Duration::from_secs(35);
 #[cfg(target_os = "macos")]
 mod assertion;
 #[cfg(target_os = "macos")]
+pub(crate) mod helper_cli;
+#[cfg(target_os = "macos")]
 mod lid;
 #[cfg(target_os = "macos")]
 mod service;

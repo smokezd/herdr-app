@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, Popup } from "gpui-base";
-import { hc, run, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
+import { hc, run, exec, home, theme, themes, fonts, updates, telemetry, settings, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -54,11 +54,15 @@ export default class Settings extends View {
     this.machineResults = {};
     this.machineEdit = null;
     this.machineNotice = null;
+    this.lidHelperState = null;
+    this.lidHelperBusy = null;
+    this.lidHelperError = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async (cx) => {
       await this.load();
       if (this.section === "machines") await this.loadMachines();
+      if (this.section === "alerts" && window()?.platform === "macos") await this.loadLidHelper();
       cx.notify();
     });
     // After "Check now": follow the look (the answer comes from the app), then
@@ -70,11 +74,11 @@ export default class Settings extends View {
       cx.notify();
     });
     cx.timer.every(3000, (cx) => {
-      if (this.section !== "machines") return;
-      cx.spawn(async (cx) => {
-        await this.loadMachines();
-        cx.notify();
-      });
+      if (this.section === "machines") {
+        cx.spawn(async (cx) => { await this.loadMachines(); cx.notify(); });
+      } else if (this.section === "alerts" && window()?.platform === "macos" && !this.lidHelperBusy) {
+        cx.spawn(async (cx) => { await this.loadLidHelper(); cx.notify(); });
+      }
     });
   }
 
@@ -737,6 +741,55 @@ export default class Settings extends View {
 
   // Alerts ---------------------------------------------------------------
 
+  lidHelperCommand(action) {
+    return exec(`${home()}/.local/bin/herdr-app`, ["lid-helper", action], { timeout: 120000 });
+  }
+
+  async loadLidHelper() {
+    try {
+      const result = await this.lidHelperCommand("status");
+      const state = result.stdout.trim();
+      this.lidHelperState = result.code === 0 && (state === "running" || state === "stopped") ? state : "unknown";
+    } catch {
+      this.lidHelperState = "unknown";
+    }
+  }
+
+  async changeLidHelper(action, cx) {
+    if (this.lidHelperBusy) return;
+    this.lidHelperBusy = action;
+    this.lidHelperError = null;
+    cx.notify();
+    try {
+      const result = await this.lidHelperCommand(action);
+      if (result.code !== 0) throw new Error(result.stderr.trim() || "Could not change the lid helper.");
+    } catch (error) {
+      this.lidHelperError = error?.message ?? String(error);
+    } finally {
+      await this.loadLidHelper();
+      this.lidHelperBusy = null;
+      cx.notify();
+    }
+  }
+
+  lidHelperRow(t) {
+    const running = this.lidHelperState === "running";
+    const busy = this.lidHelperBusy;
+    const state = busy === "start" ? "Starting…" : busy === "stop" ? "Stopping…"
+      : running ? "Running" : this.lidHelperState === "stopped" ? "Stopped"
+        : this.lidHelperState === "unknown" ? "Status unavailable" : "Checking…";
+    const button = (action, label) => this.button(t, `st-lid-helper-${action}`, label,
+      (_e, cx) => cx.spawn(async (cx) => this.changeLidHelper(action, cx)));
+    const control = busy || this.lidHelperState == null
+      ? div()
+      : this.lidHelperState === "unknown" || this.lidHelperError
+        ? h_flex().gap(8).child(button("start", "Start Helper")).child(button("stop", "Stop Helper"))
+        : running ? button("stop", "Stop Helper") : button("start", "Start Helper");
+    return v_flex()
+      .child(this.row(t, "Lid-close helper", state, control))
+      .when(Boolean(this.lidHelperError), (el) => el.child(div().py(4).text_size(12.5).text_color(t.blocked).child(this.lidHelperError)));
+  }
+
   alerts(t) {
     const sounds = this.person.sounds ?? {};
     const on = sounds.enabled !== false;
@@ -768,7 +821,7 @@ export default class Settings extends View {
           "Keep awake with the lid closed",
           "Requires the administrator-installed helper. Restores sleep at 30% on battery or under serious heat. The override can bypass macOS emergency sleep while active.",
           this.toggle(t, "st-keep-awake-lid", lid, (_e, cx) => this.change((p) => { p.keep_awake_with_lid_closed = !lid; }, cx)),
-        )));
+        ))).child(this.lidHelperRow(t));
       });
   }
 
@@ -929,6 +982,9 @@ export default class Settings extends View {
               this.machineEdit = null;
               this.handle.focus();
               if (s.id === "machines") cx.spawn(async (cx) => { await this.loadMachines(); cx.notify(); });
+              if (s.id === "alerts" && window()?.platform === "macos") {
+                cx.spawn(async (cx) => { await this.loadLidHelper(); cx.notify(); });
+              }
               cx.notify();
             })
             .child(svg(I(s.icon)).size(15).text_color(on ? t.accent : t.dim))

@@ -3,7 +3,13 @@ set -euo pipefail
 
 [[ $(uname -s) == Darwin ]] || { echo 'This installer requires macOS.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-cargo build --release
+scratch="$(mktemp -d)"
+trap 'if [[ -f "$scratch/herdr-lid-helper" ]]; then /bin/rm "$scratch/herdr-lid-helper"; fi; /bin/rmdir "$scratch"' EXIT
+/usr/bin/swiftc -O -import-objc-header scripts/macos-lid/launch.h scripts/macos-lid/policy.swift scripts/macos-lid/daemon.swift -o "$scratch/herdr-lid-helper"
+# Signing a nested executable after hashing can change its bytes.
+codesign --force --sign - "$scratch/herdr-lid-helper"
+digest="$(/usr/bin/shasum -a 256 "$scratch/herdr-lid-helper")"
+HERDR_LID_HELPER_SHA256="${digest%% *}" cargo build --release
 
 app="$HOME/Applications/Herdr.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$HOME/.local/bin"
@@ -12,6 +18,7 @@ cp target/release/herdr-app "$app/Contents/MacOS/Herdr.new"
 mv -f "$app/Contents/MacOS/Herdr.new" "$app/Contents/MacOS/Herdr"
 chmod +x "$app/Contents/MacOS/Herdr"
 cp assets/icons/Herdr.icns "$app/Contents/Resources/Herdr.icns"
+cp "$scratch/herdr-lid-helper" "$app/Contents/Resources/herdr-lid-helper"
 
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,6 +42,8 @@ PLIST
 # Finder does not inherit a login shell's PATH; hc must still be discoverable.
 /usr/libexec/PlistBuddy -c "Add :LSEnvironment:PATH string $HOME/.local/bin:/opt/homebrew/bin:$PATH" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
+installed_digest="$(/usr/bin/shasum -a 256 "$app/Contents/Resources/herdr-lid-helper")"
+[[ "${installed_digest%% *}" == "${digest%% *}" ]] || { echo "The bundled lid helper changed during signing." >&2; exit 1; }
 ln -sfn "$app/Contents/MacOS/Herdr" "$HOME/.local/bin/herdr-app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installed $app. Quit and reopen Herdr to use the new build."
