@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
 #[cfg(not(windows))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(not(windows))]
 use std::time::{Duration, Instant};
 
 const DONE: &[u8] = include_bytes!("../assets/sounds/done.mp3");
@@ -25,6 +27,21 @@ const PLAYERS: &[(&str, &[&str])] = &[
 ];
 #[cfg(not(windows))]
 const PLAYER_LIMIT: Duration = Duration::from_secs(15);
+
+/// Sounds playing now, and how many times `stop` asked them to end.
+#[cfg(not(windows))]
+static PLAYING: AtomicUsize = AtomicUsize::new(0);
+#[cfg(not(windows))]
+static STOPS: AtomicUsize = AtomicUsize::new(0);
+
+/// Cuts short the sounds playing now: typing into a terminal means the person is back. Cheap when none plays.
+/// (Windows plays through MCI, which this doesn't reach.)
+pub fn stop() {
+    #[cfg(not(windows))]
+    if PLAYING.load(Ordering::Relaxed) > 0 {
+        STOPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// `done`, `blocked`, or a file (absolute, or relative to ~/.config/herdr-app). Off the UI thread.
 pub fn play(sound: &str) {
@@ -115,17 +132,47 @@ fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     let start = Instant::now();
-    loop {
+    let stops = STOPS.load(Ordering::Relaxed);
+    PLAYING.fetch_add(1, Ordering::Relaxed);
+    let result = loop {
+        // Stopped on purpose: done, with no fallback to the bundled sound.
+        if STOPS.load(Ordering::Relaxed) != stops {
+            let _ = child.kill();
+            let _ = child.wait();
+            break Ok(());
+        }
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("exited with {status}")),
+            Ok(Some(status)) if status.success() => break Ok(()),
+            Ok(Some(status)) => break Err(format!("exited with {status}")),
             Ok(None) if start.elapsed() > PLAYER_LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("took too long".into());
+                break Err("took too long".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => break Err(e.to_string()),
         }
+    };
+    PLAYING.fetch_sub(1, Ordering::Relaxed);
+    result
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_cuts_a_playing_sound_short() {
+        // `sleep 5` stands in for a five-second player
+        let stopper = std::thread::spawn(|| {
+            while PLAYING.load(Ordering::Relaxed) == 0 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            stop();
+        });
+        let start = Instant::now();
+        assert_eq!(run("sleep", &[], Path::new("5")), Ok(()));
+        assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
+        stopper.join().unwrap();
     }
 }

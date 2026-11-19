@@ -1045,6 +1045,7 @@ impl TerminalView {
         }
         let bytes = key_bytes(&mut self.grid.borrow_mut().vt, ev);
         if let Some(bytes) = bytes {
+            crate::sound::stop(); // typing: the person is back, an attention sound has done its job
             self.send(&bytes);
             cx.stop_propagation();
         }
@@ -2443,6 +2444,7 @@ impl EntityInputHandler for TerminalView {
         // be a way around that (see `key_down`); with the terminal focused,
         // input methods type into the program as usual.
         if !self.find_field_focused(window, cx) {
+            crate::sound::stop();
             self.send(text.as_bytes());
         }
         cx.notify();
