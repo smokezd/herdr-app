@@ -2343,7 +2343,9 @@ impl AppWindow {
     /// toast (drawn by the `toast` mod; click it to go there) unless they're
     /// looking at that agent.
     fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if settings::get().sounds.enabled {
+        let s = settings::get();
+        let wanted = if alert == model::Alert::Blocked { s.sounds.play_blocked } else { s.sounds.play_done };
+        if s.sounds.enabled && wanted {
             crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
         }
         // Needing the person brings a settled tab back.

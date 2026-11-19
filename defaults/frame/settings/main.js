@@ -790,10 +790,20 @@ export default class Settings extends View {
       .when(Boolean(this.lidHelperError), (el) => el.child(div().py(4).text_size(12.5).text_color(t.blocked).child(this.lidHelperError)));
   }
 
+  // One state's sound: its file, a Play button, and its own switch (dimmed while all sounds are off).
+  soundRow(t, sounds, allOn, which, title) {
+    const key = `play_${which}`;
+    const on = sounds[key] !== false;
+    const file = sounds[which] ? sounds[which].split(/[\\/]/).pop() : "Herdr's sound";
+    return this.row(t, title, file, h_flex().gap(12).items_center()
+      .child(this.button(t, `st-play-${which}`, "Play", () => playSound(which)))
+      .child(div().when(!allOn, (el) => el.opacity(0.4)).child(
+        this.toggle(t, `st-sound-${which}`, on, (_e, cx) => this.change((p) => (p.sounds = { ...(p.sounds ?? {}), [key]: !on }), cx)))));
+  }
+
   alerts(t) {
     const sounds = this.person.sounds ?? {};
     const on = sounds.enabled !== false;
-    const file = (f) => (f ? f.split(/[\\/]/).pop() : "Herdr's sound");
     return v_flex()
       .w_full()
       .child(this.heading(t, "Sounds"))
@@ -805,8 +815,8 @@ export default class Settings extends View {
           this.toggle(t, "st-sounds", on, (_e, cx) => this.change((p) => (p.sounds = { ...(p.sounds ?? {}), enabled: !on }), cx)),
         ),
       )
-      .child(this.row(t, "An agent needs you", file(sounds.blocked), this.button(t, "st-play-blocked", "Play", () => playSound("blocked"))))
-      .child(this.row(t, "An agent finished", file(sounds.done), this.button(t, "st-play-done", "Play", () => playSound("done"))))
+      .child(this.soundRow(t, sounds, on, "blocked", "An agent needs you"))
+      .child(this.soundRow(t, sounds, on, "done", "An agent finished"))
       .child(div().pt(12).text_size(12.5).line_height("18px").text_color(t.dim).child("Want your own sounds? Ask your agent to set sounds.done and sounds.blocked in settings.json to an MP3."))
       .when(window()?.platform === "macos", (el) => {
         const awake = this.person.keep_awake_while_agents_work === true;

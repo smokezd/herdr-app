@@ -529,7 +529,8 @@ pub struct Settings {
 
 /// Attention sounds: when an agent needs you, and when one finished while you
 /// weren't looking. `done` / `blocked`: an MP3 file instead of the bundled one
-/// (absolute, or relative to ~/.config/herdr-app).
+/// (absolute, or relative to ~/.config/herdr-app). `play_done` / `play_blocked`:
+/// false silences that one sound; `enabled` silences both.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sounds {
@@ -538,11 +539,15 @@ pub struct Sounds {
     pub done: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    #[serde(skip_serializing_if = "is_true")]
+    pub play_done: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub play_blocked: bool,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Sounds { enabled: true, done: None, blocked: None }
+        Sounds { enabled: true, done: None, blocked: None, play_done: true, play_blocked: true }
     }
 }
 
