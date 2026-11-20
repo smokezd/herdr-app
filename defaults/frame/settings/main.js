@@ -57,12 +57,13 @@ export default class Settings extends View {
     this.lidHelperState = null;
     this.lidHelperBusy = null;
     this.lidHelperError = null;
+    this.awakeNow = undefined;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async (cx) => {
       await this.load();
       if (this.section === "machines") await this.loadMachines();
-      if (this.section === "alerts" && window()?.platform === "macos") await this.loadLidHelper();
+      if (this.section === "alerts" && window()?.platform === "macos") await Promise.all([this.loadLidHelper(), this.loadAwake()]);
       cx.notify();
     });
     // After "Check now": follow the look (the answer comes from the app), then
@@ -77,7 +78,7 @@ export default class Settings extends View {
       if (this.section === "machines") {
         cx.spawn(async (cx) => { await this.loadMachines(); cx.notify(); });
       } else if (this.section === "alerts" && window()?.platform === "macos" && !this.lidHelperBusy) {
-        cx.spawn(async (cx) => { await this.loadLidHelper(); cx.notify(); });
+        cx.spawn(async (cx) => { await Promise.all([this.loadLidHelper(), this.loadAwake()]); cx.notify(); });
       }
     });
   }
@@ -772,6 +773,48 @@ export default class Settings extends View {
     }
   }
 
+  // What keep-awake is doing this moment: the app's own `status` (agent_keep_awake*).
+  async loadAwake() {
+    try {
+      const result = await exec(`${home()}/.local/bin/herdr-app`, ["status"], { timeout: 5000 });
+      const status = JSON.parse(result.stdout);
+      this.awakeNow = { idle: status.agent_keep_awake ?? null, lid: status.agent_keep_awake_lid ?? null };
+    } catch {
+      this.awakeNow = null;
+    }
+  }
+
+  // [sentence, blocking?] for the "Right now" row; null while unknown.
+  awakeSummary() {
+    const now = this.awakeNow;
+    if (!now?.idle) return null;
+    const idle = {
+      active_idle_only: ["Blocking idle sleep: an agent is working.", true],
+      idle: ["Not blocking: no agent is working, so your Mac sleeps as usual.", false],
+      reset: ["Not blocking: released for the current work (Agent Keep Awake › Reset Sleep). Resumes when agents next start.", false],
+      waiting_for_core: ["Not blocking yet: waiting for the terminals to report.", false],
+      unavailable: ["Not blocking: macOS refused the request.", false],
+      off: ["Off: your Mac sleeps as usual.", false],
+    }[now.idle] ?? [`Unknown state: ${now.idle}`, false];
+    const lid = {
+      active: "Closing the lid won't sleep it either.",
+      battery_cutoff: "Closing the lid will sleep it: battery is at 30% or less.",
+      thermal_cutoff: "Closing the lid will sleep it: the Mac is too hot.",
+      power_unknown: "Closing the lid will sleep it: the battery level can't be read.",
+      helper_unavailable: "Closing the lid will sleep it: the helper isn't reachable.",
+      external_override: "Lid-close sleep is already turned off by something else.",
+    }[now.lid];
+    return [lid && idle[1] ? `${idle[0]} ${lid}` : idle[0], idle[1]];
+  }
+
+  awakeRow(t) {
+    const summary = this.awakeSummary();
+    const [text, blocking] = summary ?? ["Checking…", false];
+    const dot = div().size(8).rounded_full().bg(blocking ? t.done : t.dim);
+    return this.row(t, "Right now", text, h_flex().gap(6).items_center().child(dot)
+      .child(div().text_size(12.5).text_color(blocking ? t.foreground : t.dim).child(blocking ? "Sleep blocked" : "Sleeps normally")));
+  }
+
   lidHelperRow(t) {
     const running = this.lidHelperState === "running";
     const busy = this.lidHelperBusy;
@@ -831,7 +874,7 @@ export default class Settings extends View {
           "Keep awake with the lid closed",
           "Requires the administrator-installed helper. Restores sleep at 30% on battery or under serious heat. The override can bypass macOS emergency sleep while active.",
           this.toggle(t, "st-keep-awake-lid", lid, (_e, cx) => this.change((p) => { p.keep_awake_with_lid_closed = !lid; }, cx)),
-        ))).child(this.lidHelperRow(t));
+        ))).when(awake, (el) => el.child(this.awakeRow(t))).child(this.lidHelperRow(t));
       });
   }
 
