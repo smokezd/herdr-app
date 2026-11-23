@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
-#[cfg(not(windows))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(not(windows))]
 use std::time::{Duration, Instant};
@@ -28,18 +27,23 @@ const PLAYERS: &[(&str, &[&str])] = &[
 #[cfg(not(windows))]
 const PLAYER_LIMIT: Duration = Duration::from_secs(15);
 
-/// Sounds playing now, and how many times `stop` asked them to end.
-#[cfg(not(windows))]
-static PLAYING: AtomicUsize = AtomicUsize::new(0);
-#[cfg(not(windows))]
-static STOPS: AtomicUsize = AtomicUsize::new(0);
+/// The sound allowed to play: each `play` and `stop` takes a new number, and a player whose number is no longer
+/// current ends. So only the newest sound plays, and `stop` silences it.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+/// The number of the latest `blocked` sound, while it is the latest one played; 0 otherwise.
+static BLOCKED_ID: AtomicUsize = AtomicUsize::new(0);
 
-/// Cuts short the sounds playing now: typing into a terminal means the person is back. Cheap when none plays.
+/// Cuts short the sound playing now: typing into a terminal means the person is back.
 /// (Windows plays through MCI, which this doesn't reach.)
 pub fn stop() {
-    #[cfg(not(windows))]
-    if PLAYING.load(Ordering::Relaxed) > 0 {
-        STOPS.fetch_add(1, Ordering::Relaxed);
+    CURRENT.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Cuts short the "needs you" sound once no agent needs the person any more, leaving any newer sound playing.
+pub fn stop_blocked() {
+    let id = BLOCKED_ID.load(Ordering::Relaxed);
+    if id != 0 {
+        let _ = CURRENT.compare_exchange(id, id + 1, Ordering::Relaxed, Ordering::Relaxed);
     }
 }
 
@@ -52,15 +56,18 @@ pub fn play(sound: &str) {
     let attention = matches!(sound.as_str(), "done" | "blocked");
     // Settings are local to the UI thread; resolve them before handing playback off.
     let chosen = if attention { custom(&sound) } else { Some(resolve(&sound)) };
+    // A new sound replaces the one playing.
+    let id = CURRENT.fetch_add(1, Ordering::Relaxed) + 1;
+    BLOCKED_ID.store(if sound == "blocked" { id } else { 0 }, Ordering::Relaxed);
     std::thread::spawn(move || {
         if let Some(path) = chosen {
-            match play_file(&path) {
+            match play_file(&path, id) {
                 Ok(()) => return,
                 Err(e) => tracing::warn!("sound {}: {e}", path.display()),
             }
         }
         // A custom attention sound that can't play (moved, other OS) falls back to the bundled one.
-        if attention && let Err(e) = bundled(&sound).and_then(|p| play_file(&p)) {
+        if attention && let Err(e) = bundled(&sound).and_then(|p| play_file(&p, id)) {
             tracing::warn!("sound {sound}: {e}");
         }
     });
@@ -90,7 +97,7 @@ fn bundled(sound: &str) -> Result<PathBuf, String> {
 
 /// Windows plays MP3 itself (MCI): no player to find.
 #[cfg(windows)]
-fn play_file(path: &Path) -> Result<(), String> {
+fn play_file(path: &Path, _id: usize) -> Result<(), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::Win32::Media::Multimedia::mciSendStringW;
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -110,10 +117,10 @@ fn play_file(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn play_file(path: &Path) -> Result<(), String> {
+fn play_file(path: &Path, id: usize) -> Result<(), String> {
     let mut errors = Vec::new();
     for (program, args) in PLAYERS {
-        match run(program, args, path) {
+        match run(program, args, path, id) {
             Ok(()) => return Ok(()),
             Err(e) => errors.push(format!("{program}: {e}")),
         }
@@ -122,7 +129,8 @@ fn play_file(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
+/// Plays until the player ends, or until sound `id` is no longer the current one.
+fn run(program: &str, args: &[&str], path: &Path, id: usize) -> Result<(), String> {
     let mut child = crate::spawn::command(program)
         .args(args)
         .arg(path)
@@ -132,11 +140,9 @@ fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     let start = Instant::now();
-    let stops = STOPS.load(Ordering::Relaxed);
-    PLAYING.fetch_add(1, Ordering::Relaxed);
     let result = loop {
-        // Stopped on purpose: done, with no fallback to the bundled sound.
-        if STOPS.load(Ordering::Relaxed) != stops {
+        // Stopped or replaced on purpose: done, with no fallback to the bundled sound.
+        if CURRENT.load(Ordering::Relaxed) != id {
             let _ = child.kill();
             let _ = child.wait();
             break Ok(());
@@ -153,7 +159,6 @@ fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
             Err(e) => break Err(e.to_string()),
         }
     };
-    PLAYING.fetch_sub(1, Ordering::Relaxed);
     result
 }
 
@@ -161,18 +166,41 @@ fn run(program: &str, args: &[&str], path: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    // `sleep 5` stands in for a five-second player. One test, as the tests share the sound numbers.
+    fn five_seconds(id: usize) -> std::thread::JoinHandle<Duration> {
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            assert_eq!(run("sleep", &[], Path::new("5"), id), Ok(()));
+            start.elapsed()
+        })
+    }
+
+    fn take(blocked: bool) -> usize {
+        let id = CURRENT.fetch_add(1, Ordering::Relaxed) + 1;
+        BLOCKED_ID.store(if blocked { id } else { 0 }, Ordering::Relaxed);
+        id
+    }
+
     #[test]
-    fn stop_cuts_a_playing_sound_short() {
-        // `sleep 5` stands in for a five-second player
-        let stopper = std::thread::spawn(|| {
-            while PLAYING.load(Ordering::Relaxed) == 0 {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            stop();
-        });
-        let start = Instant::now();
-        assert_eq!(run("sleep", &[], Path::new("5")), Ok(()));
-        assert!(start.elapsed() < Duration::from_secs(2), "took {:?}", start.elapsed());
-        stopper.join().unwrap();
+    fn stop_replace_and_stop_blocked() {
+        let quick = Duration::from_secs(2);
+        // typing stops it
+        let player = five_seconds(take(false));
+        std::thread::sleep(Duration::from_millis(100));
+        stop();
+        assert!(player.join().unwrap() < quick);
+        // a newer sound replaces it
+        let player = five_seconds(take(true));
+        std::thread::sleep(Duration::from_millis(100));
+        let newer = take(false);
+        assert!(player.join().unwrap() < quick);
+        // stop_blocked leaves a newer, non-blocked sound alone
+        stop_blocked();
+        assert_eq!(CURRENT.load(Ordering::Relaxed), newer);
+        // and ends the blocked sound while it is the latest
+        let player = five_seconds(take(true));
+        std::thread::sleep(Duration::from_millis(100));
+        stop_blocked();
+        assert!(player.join().unwrap() < quick);
     }
 }

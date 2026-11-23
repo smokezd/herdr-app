@@ -2317,6 +2317,10 @@ impl AppWindow {
             changed |= self.model.set_turn(addr, turn, label.max(self.written_seen.get(addr).copied()));
         }
         self.written_seen.retain(|a, _| self.live.contains_key(a));
+        // No agent needs the person any more (answered from elsewhere): the "needs you" sound has nothing to say.
+        if !self.live.values().any(|r| r.get("status").and_then(Value::as_str) == Some("blocked")) {
+            crate::sound::stop_blocked();
+        }
         changed |= self.share_seen(cx);
         // Changes already made before Herdr started aren't news.
         if self.listed_once {
