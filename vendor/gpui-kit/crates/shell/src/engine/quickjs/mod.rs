@@ -6631,6 +6631,19 @@ globalThis.__gpui = (() => {
     __apply(this.__id, "toggle_zoom", [dockTarget(group, api), groupNode(group, api)]);
     return this;
   };
+  methods.markdown_style = function (style) {
+    if (style === null || typeof style !== "object" || Array.isArray(style)) {
+      throw new TypeError("markdown_style(style) expects an object of #hex colors");
+    }
+    for (const [name, value] of Object.entries(style)) {
+      if (value !== undefined && value !== null && (typeof value !== "string" || !/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value))) {
+        throw new TypeError(`markdown_style: ${name} must be a #rgb, #rrggbb or #rrggbbaa color`);
+      }
+    }
+    const set = Object.fromEntries(Object.entries(style).filter(([, value]) => value !== undefined && value !== null));
+    __apply(this.__id, "markdown_style", [JSON.stringify(set)]);
+    return this;
+  };
   methods.drag_paths = function (paths, options = {}) {
     if (!Array.isArray(paths) || paths.length === 0 || paths.some(p => typeof p !== "string" || !p || p.includes("\0"))) {
       throw new TypeError("drag_paths(paths, options) expects non-empty paths without NUL characters");
@@ -8533,6 +8546,7 @@ impl ShellRuntime {
             | "tab_stop"
             | "href"
             | "drag_paths"
+            | "markdown_style"
             | "id"
             | "overflow_scroll"
             | "overflow_x_scroll"
@@ -8625,6 +8639,7 @@ impl ShellRuntime {
                     "loop" => "loop",
                     "href" => "href",
                     "drag_paths" => "drag_paths",
+                    "markdown_style" => "markdown_style",
                     _ => "accessibility_label",
                 };
                 if name == "id"

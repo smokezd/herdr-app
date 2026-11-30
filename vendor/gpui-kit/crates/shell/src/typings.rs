@@ -2453,6 +2453,20 @@ const BASE: &str = r#"  /** A row. */
     /** Overrides TextView's default URL opening and reports the resolved URL. */
     on_link_click(handler: (url: string, cx: Context) => void): this;
     selectable(value?: boolean): this;
+    /**
+     * HERDR: this TextView's own colors over the theme's, each a #rgb, #rrggbb or #rrggbbaa
+     * literal. A role left out keeps the theme's color. `heading` colors every level unless
+     * `heading_1` … `heading_6` names its own; `code_background` is behind inline code and,
+     * unless `code_block_background` says otherwise, behind code blocks; `muted` colors quotes.
+     */
+    markdown_style(style: {
+      foreground?: string; muted?: string; link?: string; selection?: string; border?: string;
+      code_background?: string; inline_code?: string;
+      code_block_background?: string; code_block_foreground?: string;
+      heading?: string; heading_1?: string; heading_2?: string; heading_3?: string;
+      heading_4?: string; heading_5?: string; heading_6?: string;
+      table_head_background?: string;
+    }): this;
     scrollable(value?: boolean): this;
   }
   export const TextView: {

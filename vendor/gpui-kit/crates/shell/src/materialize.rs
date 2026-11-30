@@ -316,6 +316,8 @@ struct Behavior {
     disabled: bool,
     selectable: Option<bool>,
     text_scrollable: Option<bool>,
+    /// HERDR: `markdown_style({...})`, a TextView's own colors over the theme's.
+    markdown_style: Option<crate::markdown_style::MarkdownColors>,
     on_link_click: Option<CallbackId>,
 
     /// Whether a `NumberInput` stacks both step buttons to the right of the
@@ -1111,7 +1113,13 @@ fn materialize_component(
                 crate::spec::TextViewFormat::Html => TextView::html(spec.id, spec.text),
                 crate::spec::TextViewFormat::Markdown => TextView::markdown(spec.id, spec.text),
             }
-            .style(TextViewStyle::from_theme(&Theme::global(cx)));
+            .style({
+                let style = TextViewStyle::from_theme(&Theme::global(cx));
+                match &behavior.markdown_style {
+                    Some(colors) => colors.apply(style),
+                    None => style,
+                }
+            });
             if let Some(selectable) = behavior.selectable {
                 view = view.selectable(selectable);
             }
@@ -3447,6 +3455,13 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                 .first()
                 .and_then(|value| value.as_str().ok())
                 .map(SharedString::from);
+        }
+        "markdown_style" => {
+            behavior.markdown_style = args.first().and_then(|v| v.as_str().ok()).and_then(|json| {
+                crate::markdown_style::MarkdownColors::parse(json)
+                    .map_err(|error| tracing::warn!("{error}"))
+                    .ok()
+            });
         }
         "drag_paths" => {
             behavior.drag_paths = args.first().and_then(|v| v.as_str().ok())
