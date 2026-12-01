@@ -1,7 +1,8 @@
 // Context menus (Herdr's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "global", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
-// a command "worktree" opens the worktree dialog instead.
+// a command "worktree" opens the worktree dialog instead, and "move" lists
+// the spaces a tab can move to (Esc goes back).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -21,9 +22,17 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-function items(p, git) {
+// The other spaces on a space's machine: where its tabs can go.
+function elsewhere(spaceId) {
+  const all = spaces();
+  const here = all.find((s) => s.id === spaceId);
+  return here ? all.filter((s) => s.id !== spaceId && s.machine === here.machine) : [];
+}
+
+function items(p, git, page) {
   p = p ?? {};
   const tg = p.target ?? {};
+  if (page === "move") return elsewhere(tg.space).map((s) => [s.name, "tab.move", { id: tg.id, space: s.id }]);
   switch (p.tab) {
     case "pane": {
       // A kept sub-agent can go back under its parent, still running.
@@ -59,6 +68,7 @@ function items(p, git) {
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
+        ...(elsewhere(tg.space).length ? [["Move to space", "move", {}]] : []),
         ["Close", "tab.close", { id: tg.id }],
       ];
     case "space":
@@ -81,7 +91,7 @@ function items(p, git) {
 }
 
 function menuIcon(command, args) {
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : command === "move" ? "chevron-right" : command === "tab.move" ? "layers" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 
@@ -97,6 +107,7 @@ export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
     this.git = null;
+    this.page = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
@@ -110,8 +121,14 @@ export default class Menu extends View {
   }
 
   choose(i, cx) {
-    const it = items(props(), this.git)[i];
+    const it = items(props(), this.git, this.page)[i];
     if (!it) return;
+    if (it[1] === "move") {
+      this.page = "move";
+      this.at = 0;
+      cx.notify();
+      return;
+    }
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);
@@ -119,7 +136,7 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = items(props(), this.git, this.page);
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -132,6 +149,7 @@ export default class Menu extends View {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
         else if (e.key === "enter") this.choose(this.at, cx);
+        else if (e.key === "escape" && this.page) { this.page = null; this.at = 0; cx.stop_propagation(); }
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();

@@ -207,6 +207,34 @@ impl Model {
         true
     }
 
+    /// Moves a tab to the end of another space on the same machine, selected there, and shows that
+    /// space; a space it leaves empty goes (its terminals moved with the tab).
+    pub fn move_tab_to_space(&mut self, id: &str, space: &str) -> Result<(), String> {
+        let Some(from) = self.spaces.iter().position(|p| p.tab(id).is_some()) else { return Err(format!("no tab {id:?}")) };
+        let Some(to) = self.spaces.iter().position(|p| p.id == space) else { return Err(format!("no space {space:?}")) };
+        if from == to {
+            return Ok(());
+        }
+        if self.spaces[from].machine != self.spaces[to].machine {
+            return Err("a tab can only move to a space on its own machine".into());
+        }
+        let p = &mut self.spaces[from];
+        let at = p.tabs.iter().position(|c| c.id == id).unwrap();
+        let tab = p.tabs.remove(at);
+        if p.active.as_deref() == Some(id) {
+            p.active = p.tabs.get(at).or(p.tabs.last()).map(|c| c.id.clone());
+        }
+        let empty = p.tabs.is_empty().then(|| p.id.clone());
+        let target = &mut self.spaces[to];
+        target.active = Some(tab.id.clone());
+        target.tabs.push(tab);
+        self.active = Some(space.to_owned());
+        if let Some(gone) = empty {
+            self.spaces.retain(|p| p.id != gone);
+        }
+        Ok(())
+    }
+
     /// Moves a tab `by` places, skipping settled tabs as `tab.next` does, wrapping at
     /// either end.
     pub fn shift_tab(&mut self, id: &str, by: i64) -> bool {
@@ -779,6 +807,31 @@ mod tests {
         assert_eq!(tabs(&m), ["c2", "c1"]);
         assert!(m.move_tab("c2", 9));
         assert_eq!(tabs(&m), ["c1", "c2"]);
+    }
+
+    #[test]
+    fn tab_moves_to_another_space_on_its_machine() {
+        let mut m = Model::default();
+        m.add_space("s1", "api", "/src", Tab::new("c1", "", "x1", "t1"));
+        m.add_tab("s1", Tab::new("c2", "", "x2", "t2"));
+        m.add_space("s2", "web", "/web", Tab::new("c3", "", "x3", "t3"));
+        m.add_space("s3", "far", "/far", Tab::new("c4", "", "x4", "t4"));
+        m.space_mut("s3").unwrap().machine = Some("box".into());
+        m.space_mut("s1").unwrap().active = Some("c2".into());
+        let tabs = |m: &Model, s: &str| m.space(s).unwrap().tabs.iter().map(|c| c.id.clone()).collect::<Vec<_>>();
+        assert!(m.move_tab_to_space("c2", "s3").is_err(), "not across machines");
+        assert!(m.move_tab_to_space("c2", "nope").is_err());
+        assert!(m.move_tab_to_space("x1", "s2").is_err(), "a pane is no tab");
+        m.move_tab_to_space("c2", "s2").unwrap();
+        assert_eq!(tabs(&m, "s1"), ["c1"]);
+        assert_eq!(m.space("s1").unwrap().active.as_deref(), Some("c1"));
+        assert_eq!(tabs(&m, "s2"), ["c3", "c2"]);
+        assert_eq!(m.space("s2").unwrap().active.as_deref(), Some("c2"));
+        assert_eq!(m.active.as_deref(), Some("s2"));
+        // The last tab out takes its space away.
+        m.move_tab_to_space("c1", "s2").unwrap();
+        assert!(m.space("s1").is_none());
+        assert_eq!(tabs(&m, "s2"), ["c3", "c2", "c1"]);
     }
 
     #[test]

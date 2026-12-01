@@ -3265,12 +3265,16 @@ impl AppWindow {
             }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
-                let moved = match (a.get("index").and_then(Value::as_u64), a.get("by").and_then(Value::as_i64)) {
-                    (Some(i), None) => self.model.move_tab(&id, i as usize),
-                    (None, Some(by)) => self.model.shift_tab(&id, by),
-                    _ => return self.fail("tab.move needs index or by"),
-                };
-                if !moved { return self.fail(format!("no tab {id:?}")); }
+                if let Some(space) = Self::owned(a, "space") {
+                    if let Err(e) = self.model.move_tab_to_space(&id, &space) { return self.fail(e); }
+                } else {
+                    let moved = match (a.get("index").and_then(Value::as_u64), a.get("by").and_then(Value::as_i64)) {
+                        (Some(i), None) => self.model.move_tab(&id, i as usize),
+                        (None, Some(by)) => self.model.shift_tab(&id, by),
+                        _ => return self.fail("tab.move needs index, by or space"),
+                    };
+                    if !moved { return self.fail(format!("no tab {id:?}")); }
+                }
             }
             "pane.rename" => {
                 let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to rename") };
