@@ -1,31 +1,20 @@
 // A note on a tab or a pane, opened as a window from the right-click menu
 // with props { kind: "tab" | "pane", id }. Markdown or plain text, up to
-// 100,000 characters. Notes live in memory only: quitting Herdr drops them.
+// 100,000 characters. Herdr keeps a note with its tab (tab.note, pane.note),
+// so it survives a restart and goes when its tab or pane closes. The window
+// closes on Esc, a click outside it, or a switch to another tab; Cmd+E
+// switches between View and Edit.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, EditorState, Editor, TextView } from "gpui-base";
-import { props, closeOverlay, theme, settings, spaces, panes } from "herdr";
+import { props, closeOverlay, theme, settings, spaces, panes, notes, run, focused } from "herdr";
 
 const LIMIT = 100_000;
 const count = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-// Module scope runs once and is shared by every copy, so a note outlives its
-// window. Never written to disk. Key: "tab:<id>" or "pane:<id>".
-const notes = new Map();
-
-function noteFor(key) {
-  if (!notes.has(key)) notes.set(key, { text: "", format: "markdown" });
-  return notes.get(key);
-}
-
-// Notes whose tab or pane has gone are dropped.
-function prune() {
-  const tabs = new Set(spaces().flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
-  const live = new Set(panes().map((p) => p.pane));
-  for (const key of notes.keys()) {
-    const [kind, id] = key.split(/:(.*)/);
-    if (!(kind === "tab" ? tabs : live).has(id)) notes.delete(key);
-  }
+// Whether the tab or pane is still open.
+function open(kind, id) {
+  return kind === "tab" ? spaces().some((s) => (s.tabs ?? []).some((t) => t.id === id)) : panes().some((p) => p.pane === id);
 }
 
 // What the note is on, for the title bar.
@@ -43,14 +32,38 @@ export default class Notes extends View {
     const p = props() ?? {};
     this.kind = p.kind;
     this.id = p.id;
-    this.key = `${p.kind}:${p.id}`;
-    prune();
-    this.note = noteFor(this.key);
+    const saved = notes()[`${p.kind}:${p.id}`];
+    this.note = { text: saved?.text ?? "", format: saved?.format ?? "markdown" };
     this.editing = this.note.text === "";
     this.clipped = false;
+    // Edits are saved a moment after typing stops, and at once on a switch or close.
+    this.dirty = false;
+    cx.timer.every(500, () => this.save());
+    // The tab shown when it opened: showing another closes it.
+    this.tab = focused()?.tab ?? null;
+    this.closed = false;
+    this.handle = cx.focus_handle();
     this.makeEditor();
     if (this.editing) this.editor.focus();
-    else this.viewer = this.state(true);
+    else {
+      this.viewer = this.state(true);
+      this.handle.focus();
+    }
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.save();
+    closeOverlay(props()?.overlay);
+  }
+
+  save() {
+    if (!this.dirty || !open(this.kind, this.id)) return;
+    this.dirty = false;
+    const { text, format } = this.note;
+    if (this.kind === "tab") run("tab.note", { id: this.id, text, format });
+    else run("pane.note", { pane: this.id, text, format });
   }
 
   options(readonly) {
@@ -86,6 +99,7 @@ export default class Notes extends View {
         this.editor.set_value(text);
       }
       this.note.text = text;
+      this.dirty = true;
       cx.notify();
     });
   }
@@ -93,6 +107,8 @@ export default class Notes extends View {
   setFormat(format, cx) {
     if (this.note.format === format) return;
     this.note.format = format;
+    this.dirty = true;
+    this.save();
     this.makeEditor();
     if (this.editing) this.editor.focus();
     else this.viewer = this.state(true);
@@ -101,8 +117,12 @@ export default class Notes extends View {
 
   setEditing(editing, cx) {
     this.editing = editing;
+    this.save();
     if (editing) this.editor.focus();
-    else this.viewer = this.state(true);
+    else {
+      this.viewer = this.state(true);
+      this.handle.focus();
+    }
     cx.notify();
   }
 
@@ -139,6 +159,8 @@ export default class Notes extends View {
         .child(Editor.new(this.editor).size_full());
     if (!this.note.text)
       return div().flex_1().flex().items_center().justify_center().text_color(t.dim).text_size(12).child("Empty note: Edit to write one");
+    // Presses go on to the window's text selection (Herdr doesn't drag a
+    // window from selectable text), so stopping them here would stop selecting.
     if (this.note.format === "markdown")
       return div()
         .id("note-view")
@@ -146,7 +168,6 @@ export default class Notes extends View {
         .min_h(0)
         .px(14)
         .py(10)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(TextView.markdown("note-md", this.note.text).selectable(true).scrollable(true).size_full());
     // Plain text: a read-only copy, selectable and copyable.
     return div()
@@ -161,8 +182,16 @@ export default class Notes extends View {
   render(cx) {
     const t = theme();
     const n = this.note.text.length;
+    const shown = focused()?.tab ?? null;
+    if (this.tab && shown && shown !== this.tab) this.close();
     return v_flex()
       .id("notes")
+      .track_focus(this.handle)
+      .on_key_down((e, cx) => {
+        if (e.key === "escape") { cx.stop_propagation(); this.close(); }
+        else if (e.keystroke === "cmd-e") { cx.stop_propagation(); this.setEditing(!this.editing, cx); }
+      })
+      .on_mouse_down_out(() => this.close())
       .size_full()
       .bg(t.popover)
       .text_color(t.foreground)
@@ -181,7 +210,7 @@ export default class Notes extends View {
           .child(div().w(1).h(16).mx(2).bg(t.border))
           .child(this.button("mode-view", "View", !this.editing, (cx) => this.setEditing(false, cx)))
           .child(this.button("mode-edit", "Edit", this.editing, (cx) => this.setEditing(true, cx)))
-          .child(this.button("close", "✕", false, () => closeOverlay(props()?.overlay))),
+          .child(this.button("close", "✕", false, () => this.close())),
       )
       .child(this.body())
       .child(
@@ -195,8 +224,8 @@ export default class Notes extends View {
           .border_color(t.border)
           .text_size(10.5)
           .text_color(this.clipped || n >= LIMIT ? t.blocked : t.dim)
-          .child(this.clipped ? "Cut at the 100,000-character limit" : "In memory only: gone when Herdr quits")
-          .child(`${count(n)} / ${count(LIMIT)}`),
+          .child(this.clipped ? "Cut at the 100,000-character limit" : `Kept with the ${this.kind}: gone when it closes`)
+          .child(h_flex().gap(12).child(div().text_color(t.dim).child("⌘E view/edit · Esc close")).child(`${count(n)} / ${count(LIMIT)}`)),
       );
   }
 }

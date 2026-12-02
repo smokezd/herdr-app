@@ -578,6 +578,7 @@ The main ones:
   terminals start in that machine's home unless folder, and its tabs and
   splits stay there; `spaces()` gives each space's `machine`, null here),
   `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": Herdr's name again),
+  `space.pin {id?, pinned?}` (a pinned space stays, empty, when its last tab closes; no `pinned`: toggle),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
 - Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
@@ -588,7 +589,9 @@ The main ones:
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
   in beside it like any tab), `tab.close {id?, confirmed?}` (closing the last tab
   closes its space and asks first unless confirmed),
-  `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by | space}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping; space: to the end of another space on its machine, shown there, and a space left empty goes),
+  `tab.rename {id?, name}` ("": its number again), `tab.note {id?, text?, format?}` (a
+  note, markdown or plain, up to 100,000 characters, kept with the tab and gone with it;
+  empty text deletes it; `notes()["tab:<id>"]`), `tab.move {id?, index | by | space}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping; space: to the end of another space on its machine, shown there, and a space left empty goes),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
   skip settled tabs).
@@ -602,7 +605,8 @@ The main ones:
   fish: with other shells (nushell) and on Windows `argv` runs directly), `pane.close {pane?}`,
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
-  again; `panes()[i].name`, kept with its tab), `pane.font_size {step? | scale?, pane?}`
+  again; `panes()[i].name`, kept with its tab), `pane.note {pane?, text?, format?}` (as
+  tab.note, gone with the pane; `notes()["pane:<id>"]`), `pane.font_size {step? | scale?, pane?}`
   (its terminal text: step 1 / -1 by tenths, 0 back to the app's size, or scale 0.5 to 3;
   `panes()[i].font_scale`, kept with its tab), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard

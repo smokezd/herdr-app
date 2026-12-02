@@ -105,7 +105,22 @@ pub fn priority(status: Option<&str>) -> u8 {
     }
 }
 
+/// The most characters a note keeps.
+pub const NOTE_LIMIT: usize = 100_000;
+
 impl Tab {
+    /// Drops the notes of panes no longer in it. Notes live in the tab's document entry
+    /// (`"notes": { "tab": {text, format}, "<pane id on its machine>": … }`), so they go
+    /// with the tab, and a pane's with the pane.
+    pub fn prune_notes(&mut self, machine: Option<&str>) {
+        let here: std::collections::HashSet<String> = self.root.panes().iter().map(|n| crate::mirror::local(&n.id, machine).to_owned()).collect();
+        let Some(Value::Object(notes)) = self.rest.get_mut("notes") else { return };
+        notes.retain(|k, v| (k == "tab" || here.contains(k)) && v.get("text").and_then(Value::as_str).is_some_and(|t| !t.is_empty()));
+        if notes.is_empty() {
+            self.rest.remove("notes");
+        }
+    }
+
     /// A tab with one terminal pane.
     pub fn new(id: &str, name: &str, pane_id: &str, address: &str) -> Tab {
         Tab::with_pane(id, name, pane(pane_id, address))
@@ -153,6 +168,20 @@ impl Tab {
 }
 
 impl Space {
+    /// A pinned space stays when its last tab goes. Kept in the shared document
+    /// (`"pinned": true`), so it holds on every screen and across restarts.
+    pub fn pinned(&self) -> bool {
+        self.rest.get("pinned").and_then(serde_json::Value::as_bool) == Some(true)
+    }
+
+    pub fn set_pinned(&mut self, pinned: bool) {
+        if pinned {
+            self.rest.insert("pinned".into(), true.into());
+        } else {
+            self.rest.remove("pinned");
+        }
+    }
+
     pub fn tab(&self, id: &str) -> Option<&Tab> {
         self.tabs.iter().find(|c| c.id == id)
     }
@@ -208,7 +237,7 @@ impl Model {
     }
 
     /// Moves a tab to the end of another space on the same machine, selected there, and shows that
-    /// space; a space it leaves empty goes (its terminals moved with the tab).
+    /// space; a space it leaves empty goes unless pinned (its terminals moved with the tab).
     pub fn move_tab_to_space(&mut self, id: &str, space: &str) -> Result<(), String> {
         let Some(from) = self.spaces.iter().position(|p| p.tab(id).is_some()) else { return Err(format!("no tab {id:?}")) };
         let Some(to) = self.spaces.iter().position(|p| p.id == space) else { return Err(format!("no space {space:?}")) };
@@ -224,7 +253,7 @@ impl Model {
         if p.active.as_deref() == Some(id) {
             p.active = p.tabs.get(at).or(p.tabs.last()).map(|c| c.id.clone());
         }
-        let empty = p.tabs.is_empty().then(|| p.id.clone());
+        let empty = (p.tabs.is_empty() && !p.pinned()).then(|| p.id.clone());
         let target = &mut self.spaces[to];
         target.active = Some(tab.id.clone());
         target.tabs.push(tab);
@@ -427,10 +456,59 @@ impl Model {
         Ok(())
     }
 
-    /// Removes a pane. Returns what else closed: the tab, and the space if it was its last.
+    /// Sets the note on a tab (`kind` "tab") or a pane ("pane"): `text` (cut at
+    /// `NOTE_LIMIT` characters; empty deletes the note) and `format` ("markdown" or
+    /// "plain"); either left out stays as it was.
+    pub fn set_note(&mut self, kind: &str, id: &str, text: Option<&str>, format: Option<&str>) -> Result<(), String> {
+        if format.is_some_and(|f| f != "markdown" && f != "plain") {
+            return Err("a note's format is markdown or plain".into());
+        }
+        let machine = match kind {
+            "tab" => self.spaces.iter().find(|s| s.tab(id).is_some()).ok_or_else(|| format!("no tab {id:?}"))?.machine.clone(),
+            "pane" => {
+                if !self.tab_of(id).and_then(|c| c.root.find(id)).is_some_and(Node::is_pane) {
+                    return Err(format!("no pane {id:?}"));
+                }
+                self.space_of(id).and_then(|s| s.machine.clone())
+            }
+            _ => return Err("a note is on a tab or a pane".into()),
+        };
+        let key = if kind == "tab" { "tab".to_owned() } else { crate::mirror::local(id, machine.as_deref()).to_owned() };
+        let tab = if kind == "tab" { self.tab_mut(id) } else { self.tab_of_mut(id) }.unwrap();
+        let notes = tab.rest.entry("notes").or_insert_with(|| json!({}));
+        if !notes.is_object() {
+            *notes = json!({});
+        }
+        let notes = notes.as_object_mut().unwrap();
+        let old = notes.get(&key);
+        let text = text.map(|t| t.chars().take(NOTE_LIMIT).collect::<String>()).or_else(|| old.and_then(|n| n["text"].as_str()).map(str::to_owned)).unwrap_or_default();
+        let format = format.map(str::to_owned).or_else(|| old.and_then(|n| n["format"].as_str()).map(str::to_owned)).unwrap_or_else(|| "markdown".into());
+        notes.insert(key, json!({ "text": text, "format": format }));
+        tab.prune_notes(machine.as_deref());
+        Ok(())
+    }
+
+    /// Every note, for mods: "tab:<id>" or "pane:<id>" → { text, format }.
+    pub fn notes(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for s in &self.spaces {
+            for c in &s.tabs {
+                let Some(Value::Object(notes)) = c.rest.get("notes") else { continue };
+                for (key, note) in notes {
+                    let name = if key == "tab" { format!("tab:{}", c.id) } else { format!("pane:{}", crate::mirror::qualify(key, s.machine.as_deref())) };
+                    out.insert(name, note.clone());
+                }
+            }
+        }
+        Value::Object(out)
+    }
+
+    /// Removes a pane (and its note). Returns what else closed: the tab, and the space if it was its last.
     pub fn remove_pane(&mut self, pane_id: &str) -> (bool, bool) {
+        let machine = self.space_of(pane_id).and_then(|s| s.machine.clone());
         let Some(c) = self.tab_of_mut(pane_id) else { return (false, false) };
         c.root.remove(pane_id);
+        c.prune_notes(machine.as_deref());
         if c.zoomed.as_deref() == Some(pane_id) {
             c.zoomed = None;
         }
@@ -449,7 +527,8 @@ impl Model {
         (true, space_closed)
     }
 
-    /// Removes a tab. Returns its terminal addresses and whether its space closed.
+    /// Removes a tab. Returns its terminal addresses and whether its space closed
+    /// (its last tab, unless pinned).
     pub fn remove_tab(&mut self, ctx: &str) -> (Vec<String>, bool) {
         let Some(pi) = self.spaces.iter().position(|p| p.tab(ctx).is_some()) else { return (vec![], false) };
         let p = &mut self.spaces[pi];
@@ -459,7 +538,7 @@ impl Model {
             // The tab that slides into the slot, or the last one.
             p.active = p.tabs.get(ci).or(p.tabs.last()).map(|c| c.id.clone());
         }
-        let closed = p.tabs.is_empty();
+        let closed = p.tabs.is_empty() && !p.pinned();
         if closed {
             let id = p.id.clone();
             self.remove_space(&id);
@@ -725,6 +804,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
         "machine": p.machine,
         "branch": branch,
         "active": m.active.as_deref() == Some(&p.id),
+        "pinned": p.pinned(),
         "status": m.rollup(&all),
         "tabs": tabs,
     })
@@ -930,6 +1010,55 @@ mod tests {
         // Opening it again takes it off the recent list.
         m.add_space("p4", "web", "/src/web", Tab::new("c4", "x", "x4", "t4"));
         assert!(m.recent.is_empty());
+    }
+
+    #[test]
+    fn notes_live_with_their_tab_and_pane_and_go_with_them() {
+        let mut m = model_with_one();
+        m.add_tab("p1", Tab::new("c2", "docs", "x2", "t2"));
+        assert!(m.split_with("x2", Axis::Row, pane("x3", "t3")));
+        m.set_note("tab", "c2", Some("# plan"), None).unwrap();
+        m.set_note("pane", "x3", Some("hi"), Some("plain")).unwrap();
+        assert_eq!(m.notes()["tab:c2"], json!({ "text": "# plan", "format": "markdown" }));
+        assert_eq!(m.notes()["pane:x3"], json!({ "text": "hi", "format": "plain" }));
+        // Format alone keeps the text; text is cut at the limit.
+        m.set_note("tab", "c2", None, Some("plain")).unwrap();
+        assert_eq!(m.notes()["tab:c2"]["text"], "# plan");
+        m.set_note("pane", "x3", Some(&"é".repeat(NOTE_LIMIT + 5)), None).unwrap();
+        assert_eq!(m.notes()["pane:x3"]["text"].as_str().unwrap().chars().count(), NOTE_LIMIT);
+        assert!(m.set_note("pane", "c2", Some("x"), None).is_err(), "a tab is no pane");
+        assert!(m.set_note("tab", "c2", None, Some("rtf")).is_err());
+        // A pane's note goes with the pane, a tab's with the tab.
+        m.remove_pane("x3");
+        assert!(m.notes().get("pane:x3").is_none());
+        m.remove_tab("c2");
+        assert_eq!(m.notes(), json!({}));
+        // Empty text deletes, leaving nothing behind in the tab.
+        m.set_note("tab", "c1", Some("x"), None).unwrap();
+        m.set_note("tab", "c1", Some(""), None).unwrap();
+        assert!(m.tab("c1").unwrap().rest.is_empty());
+    }
+
+    #[test]
+    fn a_pinned_space_stays_when_its_last_tab_goes() {
+        let mut m = model_with_one();
+        m.add_space("p2", "web", "/src/web", Tab::new("c3", "deploy", "x3", "t3"));
+        m.space_mut("p2").unwrap().set_pinned(true);
+        assert_eq!(m.remove_pane("x3"), (true, false));
+        let p = m.space("p2").unwrap();
+        assert!(p.tabs.is_empty() && p.active.is_none());
+        assert_eq!(m.active.as_deref(), Some("p2"), "still shown, empty");
+        assert!(m.recent.is_empty());
+        // A tab moved out of a pinned space leaves it too.
+        m.add_tab("p2", Tab::new("c4", "x", "x4", "t4"));
+        m.move_tab_to_space("c4", "p1").unwrap();
+        assert!(m.space("p2").is_some());
+        // Unpinned, it goes with its last tab as usual.
+        m.add_tab("p2", Tab::new("c5", "x", "x5", "t5"));
+        m.space_mut("p2").unwrap().set_pinned(false);
+        assert!(m.space("p2").unwrap().rest.is_empty());
+        assert_eq!(m.remove_tab("c5").1, true);
+        assert!(m.space("p2").is_none());
     }
 
     #[test]

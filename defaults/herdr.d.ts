@@ -52,16 +52,16 @@ export function playSound(sound: string): null;
  * the call returns; terminal.keep/park finish in the background and toast on failure.
  * A rename without a name is asked for;
  * "" gives the space or tab Herdr's automatic name again. The main ones:
- * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}, space.close {id?}, space.rename {id?, name},
+ * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}, space.close {id?}, space.rename {id?, name}, space.pin {id?, pinned?},
  *   space.move {id, index}, space.select {index | id}, space.next, space.prev.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
+ *   tab.close {id?}, tab.rename {id?, name}, tab.note {id?, text?, format?}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.
  * With no space shown, a new space is shown even with focus: false.
- * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?}, pane.zoom {pane?}, pane.rename {pane?, name},
+ * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?}, pane.zoom {pane?}, pane.rename {pane?, name}, pane.note {pane?, text?, format?},
  *   pane.resize {direction, pane?, px?}, pane.font_size {step? | scale?, pane?},
  *   pane.focus {pane | terminal}, pane.go {direction}, pane.swap {pane?, direction | target}.
  *   Pane menus get target { pane, terminal }.
@@ -137,6 +137,8 @@ export interface SpaceInfo {
   branch: string | null;
   /** The shown space. */
   active: boolean;
+  /** Pinned (space.pin): it stays, with no tabs, when its last tab closes. */
+  pinned: boolean;
   /** Most urgent agent status in it (blocked > done > working > idle), or null. */
   status: Status | null;
   tabs: TabInfo[];
@@ -416,6 +418,8 @@ export interface OverlaySpec {
   /** A window's name: it remembers where it was dropped and opens there next time; opening the
    *  same key again replaces the open one, in its place. */
   key?: string;
+  /** With `key`: if that window is open, close it instead of opening it again. */
+  toggle?: boolean;
   /** With `key`: the window also reopens on the next start (and when its layout shows again),
    *  until it's closed. Only the window comes back: a mod keeps its own state (`shared`). */
   keep?: boolean;
@@ -468,6 +472,10 @@ export type HandleLink = (click: LinkClick) => "handled" | "pass" | Promise<"han
 /** Size is not a prop: root div/h_flex/v_flex.on_size_change reports logical px.
  * The exported View may implement async close(cx) for bounded final cleanup. */
 export function props(): any;
+
+/** Notes on tabs and panes (tab.note, pane.note), kept with their tab in the layout
+ *  document and gone with it: "tab:<id>" | "pane:<id>" → { text, format }. */
+export function notes(): Record<string, { text: string; format: "markdown" | "plain" }>;
 
 /** Reads a value every mod can see (persisted). */
 export function shared(key: string): unknown;

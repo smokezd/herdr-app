@@ -77,6 +77,7 @@ function items(p, git, page) {
     case "space":
       return [
         ["Rename", "space.rename", { id: tg.id }],
+        spaces().find((s) => s.id === tg.id)?.pinned ? ["Unpin", "space.pin", { id: tg.id, pinned: false }] : ["Pin", "space.pin", { id: tg.id, pinned: true }],
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ["Close", "space.close", { id: tg.id }],
@@ -94,7 +95,7 @@ function items(p, git, page) {
 }
 
 function menuIcon(command, args) {
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : command === "move" ? "chevron-right" : command === "tab.move" ? "layers" : command === "note" ? "file-text" : "terminal";
+  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : command === "move" ? "chevron-right" : command === "tab.move" ? "layers" : command === "note" ? "file-text" : command === "space.pin" ? (args?.pinned ? "pin" : "pin-off") : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 

@@ -136,7 +136,10 @@ impl Document {
                 .map(|t| {
                     let mut root = t.root.clone();
                     map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
+                    let mut tab = Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() };
+                    // A pane closed by another screen takes its note with it here too.
+                    tab.prune_notes(machine);
+                    tab
                 })
                 .collect(),
             rest: s.rest.clone(),
@@ -324,6 +327,24 @@ mod tests {
         read.replace(&mut m, None);
         assert_eq!(serde_json::to_value(Document::capture(&m, None)).unwrap(), text);
         assert!(!serde_json::to_string(&Document::capture(&model(), None)).unwrap().contains("rest"), "nothing extra: no field");
+    }
+
+    #[test]
+    fn notes_roundtrip_by_machine_and_a_pane_gone_elsewhere_drops_its_note() {
+        let mut m = model();
+        let id = m.spaces[0].tabs[0].id.clone();
+        let pane = m.spaces[0].tabs[0].root.panes()[0].id.clone();
+        m.set_note("tab", &id, Some("t"), None).unwrap();
+        m.set_note("pane", &pane, Some("p"), None).unwrap();
+        let mut doc = Document::capture(&m, None);
+        let mut other = Model::default();
+        doc.replace(&mut other, Some("box"));
+        assert_eq!(other.notes()[format!("pane:box/{pane}")]["text"], "p");
+        assert_eq!(other.notes()[format!("tab:box/{id}")]["text"], "t");
+        // Another screen closed the pane: its note doesn't come back.
+        doc.spaces[0].tabs[0].root = empty_root();
+        doc.replace(&mut other, Some("box"));
+        assert_eq!(other.notes().as_object().unwrap().len(), 1);
     }
 
     #[test]

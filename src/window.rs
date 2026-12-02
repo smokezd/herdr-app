@@ -1970,6 +1970,7 @@ impl AppWindow {
         changed |= mods::publish_agents(Value::Array(agents));
         changed |= mods::publish_panes(Value::Array(panes));
         changed |= mods::publish_focused(focused.unwrap_or(Value::Null));
+        changed |= mods::publish_notes(self.model.notes());
         changed |= mods::publish_floats(self.float_placements());
         changed |= mods::publish_layout(&self.chrome);
         if changed {
@@ -3125,7 +3126,7 @@ impl AppWindow {
             if !args.is_object() { args = json!({}); }
             args["machine"] = json!(machine);
         }
-        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "pane.split" | "pane.close" | "pane.swap" | "pane.rename" | "pane.font_size" | "pane.resize" | "terminal.keep" | "terminal.park") {
+        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.pin" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.note" | "tab.move" | "pane.split" | "pane.close" | "pane.swap" | "pane.rename" | "pane.note" | "pane.font_size" | "pane.resize" | "terminal.keep" | "terminal.park") {
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
             let machine = if name == "space.new" { Self::arg(&args, "machine") }
@@ -3210,6 +3211,12 @@ impl AppWindow {
                 let Some(p) = self.model.space_mut(&id) else { return self.fail(format!("no space {id:?}")) };
                 p.name = name.trim().to_owned();
             }
+            "space.pin" => {
+                let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to pin") };
+                let Some(p) = self.model.space_mut(&id) else { return self.fail(format!("no space {id:?}")) };
+                let pinned = a.get("pinned").and_then(Value::as_bool).unwrap_or(!p.pinned());
+                p.set_pinned(pinned);
+            }
             "space.move" => {
                 let (Some(id), Some(i)) = (Self::arg(a, "id"), a.get("index").and_then(Value::as_u64)) else { return self.fail("space.move needs id and index") };
                 if !self.model.move_space(id, i as usize) { return self.fail(format!("no space {id:?}")); }
@@ -3248,14 +3255,23 @@ impl AppWindow {
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
                 let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
-                // The last tab takes its space with it: ask like closing the space.
-                if p.tabs.len() == 1 {
+                // The last tab takes its space with it (unless pinned): ask like closing the space.
+                if p.tabs.len() == 1 && !p.pinned() {
                     let mut args = json!({ "id": p.id });
                     args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
                     return self.dispatch("space.close", &args, person, window, cx);
                 }
                 let (addrs, _) = self.model.remove_tab(&id);
                 self.kill(&addrs, cx);
+            }
+            "tab.note" | "pane.note" => {
+                let (kind, id) = if name == "tab.note" {
+                    ("tab", Self::owned(a, "id").or_else(|| active_ctx.clone()))
+                } else {
+                    ("pane", Self::owned(a, "pane").or_else(|| self.model.focused_pane()))
+                };
+                let Some(id) = id else { return self.fail(format!("no {kind} for a note")) };
+                if let Err(e) = self.model.set_note(kind, &id, Self::arg(a, "text"), Self::arg(a, "format")) { return self.fail(e); }
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
@@ -4015,8 +4031,12 @@ impl AppWindow {
         if let Some(k) = &key
             && let Some(old) = self.overlays.iter().find(|o| o.key.as_ref() == Some(k)).map(|o| (o.id.clone(), o.place))
         {
-            place = old.1.or(place);
             self.remove_overlay(&old.0, window, cx);
+            // `toggle`: an open one just closes.
+            if spec.get("toggle").and_then(Value::as_bool) == Some(true) {
+                return;
+            }
+            place = old.1.or(place);
         }
         let layout = spec.get("layout").filter(|_| kind != OverlayKind::Toast).and_then(|l| match serde_json::from_value::<Node>(l.clone()) {
             Ok(n) => Some(overlay_layout(n, &id)),
@@ -4299,7 +4319,7 @@ impl AppWindow {
                         json!({ "id": c.id, "name": Model::tab_name(p, c), "active": Some(&c.id) == active.as_ref(), "settled": c.settled.is_some(), "terminals": terms })
                     })
                     .collect();
-                json!({ "id": p.id, "name": m.space_name(p, &home()), "folder": p.folder, "machine": p.machine, "active": m.active.as_deref() == Some(&p.id), "tabs": tabs })
+                json!({ "id": p.id, "name": m.space_name(p, &home()), "folder": p.folder, "machine": p.machine, "active": m.active.as_deref() == Some(&p.id), "pinned": p.pinned(), "tabs": tabs })
             })
             .collect();
         json!({ "spaces": spaces, "recent": m.recent })
@@ -4732,14 +4752,18 @@ impl AppWindow {
                 Some(c) => self.render_node(c.shown(), focused, self.pane_frame(), cx),
                 None if self.documents.get("").is_some_and(|s| s.layout() == "loading") => div().size_full().into_any_element(),
                 None => {
-                    let key = crate::keys::listing().into_iter().find(|(_, _, a)| a == "space.new").map(|(_, k, _)| format!(" ({k})"));
+                    // A pinned space with no tabs left, or no space at all.
+                    let empty = self.model.active_space().is_some();
+                    let action = if empty { "tab.new" } else { "space.new" };
+                    let key = crate::keys::listing().into_iter().find(|(_, _, a)| a == action).map(|(_, k, _)| format!(" ({k})"));
+                    let text = if empty { "This pinned space has no tabs. Make one" } else { "No space open. Make one" };
                     div()
                         .size_full()
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_color(c("dim"))
-                        .child(format!("No space open. Make one{}.", key.unwrap_or_default()))
+                        .child(format!("{text}{}.", key.unwrap_or_default()))
                         .into_any_element()
                 }
             },

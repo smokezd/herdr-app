@@ -149,7 +149,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("props".into(), props),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
-        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("panes".into(), json!([])), ("focused".into(), Value::Null),
+        ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("panes".into(), json!([])), ("focused".into(), Value::Null), ("notes".into(), json!({})),
         ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
         ("layouts".into(), json!(crate::window::shipped_layouts())),
         ("theme".into(), serde_json::to_value(&*crate::settings::theme()).unwrap()),
@@ -1259,4 +1259,35 @@ fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppConte
     let tree = describe_with_values(cx, &staged, "mods/workspace-status", two, None).unwrap();
     assert!(tree.contains("2 agents"), "two agents are plural: {tree}");
     assert!(tree.contains("2 need you") && !tree.contains("2 needs you"), "two blocked agents need you: {tree}");
+}
+
+#[gpui::test]
+fn a_note_selects_and_copies_in_every_mode(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
+    cx.update(gpui_shell::init);
+    let staged = Staged::new();
+    // (format, editing): the markdown view, the plain view, the editor.
+    for (format, setup) in [("markdown", None), ("plain", None), ("markdown", Some("this.setEditing(true, cx);"))] {
+        let mut values = fixture(true, json!({"overlay":"o1","kind":"tab","id":"tab1"}), updates("source", "none"));
+        values.insert("notes".into(), json!({"tab:tab1":{"text":"alpha beta gamma delta","format":format}}));
+        gpui_shell::policy::set_default(Policy::new().with_host_module(module(values, Rc::default())).unwrap());
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let dir = setup.map(|s| staged.wrapper("mods/notes", s)).unwrap_or_else(|| staged.0.join("mods/notes"));
+        let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&dir, window, cx).unwrap()));
+        let mut context = VisualTestContext::from_window(window.into(), cx);
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        context.run_until_parked();
+        context.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
+        // Across the first line of text, from its start to past its end.
+        context.simulate_mouse_down(point(px(16.), px(48.)), MouseButton::Left, Modifiers::default());
+        context.simulate_mouse_move(point(px(400.), px(48.)), Some(MouseButton::Left), Modifiers::default());
+        context.simulate_mouse_up(point(px(400.), px(48.)), MouseButton::Left, Modifiers::default());
+        context.run_until_parked();
+        // In Herdr the copy key reaches the note only through what has focus.
+        assert!(context.update(|window, cx| window.focused(cx).is_some()), "{format} {setup:?}: nothing focused after selecting");
+        context.simulate_keystrokes("cmd-c");
+        let copied = context.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+        assert_eq!(copied.as_deref(), Some("alpha beta gamma delta"), "{format} {setup:?}");
+        context.update(|window, _| window.remove_window());
+    }
 }

@@ -618,6 +618,8 @@ pub struct Snapshot {
     pub panes: Value,
     pub terminals: Value,
     pub focused: Value,
+    /// Notes on tabs and panes: "tab:<id>" | "pane:<id>" → { text, format }.
+    pub notes: Value,
     /// Floating blocks by id: { edge, align, vertical }.
     pub floats: Value,
     /// { platform, titlebar, buttons, maximized, fullscreen, active }.
@@ -627,7 +629,7 @@ pub struct Snapshot {
 impl Default for Snapshot {
     /// Lists start empty, never null, so mods can map over them right away.
     fn default() -> Self {
-        Snapshot { layout: Value::Null, spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null }
+        Snapshot { layout: Value::Null, spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), terminals: json!([]), focused: Value::Null, notes: json!({}), floats: json!({}), window: Value::Null }
     }
 }
 
@@ -652,6 +654,9 @@ pub fn publish_machines(v: Value) -> bool {
 }
 pub fn publish_spaces(v: Value) -> bool {
     publish("spaces", |s| (std::mem::replace(&mut s.spaces, v.clone()), v))
+}
+pub fn publish_notes(v: Value) -> bool {
+    publish("notes", |s| (std::mem::replace(&mut s.notes, v.clone()), v))
 }
 pub fn publish_agents(v: Value) -> bool {
     publish("agents", |s| (std::mem::replace(&mut s.agents, v.clone()), v))
@@ -1182,6 +1187,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         })
         .function("terminals", reader(reads.clone(), "terminals", |s| &s.terminals))
         .function("focused", reader(reads.clone(), "focused", |s| &s.focused))
+        .function("notes", reader(reads.clone(), "notes", |s| &s.notes))
         .function("layout", reader(reads.clone(), "layout", |s| &s.layout))
         .function("layouts", |_| Ok(to_host(&json!(crate::window::layout_names()))))
         .function("commands", |_| {

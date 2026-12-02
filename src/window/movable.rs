@@ -1,6 +1,6 @@
 //! Windows: overlays a mod opens with `kind: "window"`. They stay until
 //! closed, move where they're dropped (a press anywhere the mod doesn't keep
-//! for itself drags), and the one pressed last is on top. With a `key` a
+//! for itself, off selectable text, drags), and the one pressed last is on top. With a `key` a
 //! window remembers its spot, and opening that key again replaces it; with
 //! `keep` it also reopens on the next start, in the layout that opened it.
 //! A layout switch closes them (they belong to their layout, like its mods).
@@ -119,8 +119,12 @@ impl AppWindow {
             .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.raise_window(&raise, cx)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
+                    // Text a mod lets you select keeps its presses too.
+                    if gpui_base::TextSelection::is_selectable_at(ev.position, window, cx) {
+                        return;
+                    }
                     this.window_press(&press, ev.position, cx);
                 }),
             );
