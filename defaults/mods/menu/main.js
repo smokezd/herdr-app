@@ -2,7 +2,8 @@
 // props { tab: "pane" | "tab" | "space" | "global", target }.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead, and "move" lists
-// the spaces a tab can move to (Esc goes back).
+// the spaces a tab can move to (Esc goes back). "note" opens the tab's or
+// pane's note (the notes mod) in a window.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -51,6 +52,7 @@ function items(p, git, page) {
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
               ["Rename", "pane.rename", { pane: tg.pane }],
+              ["Note", "note", { kind: "pane", id: tg.pane }],
             ]
           : []),
         ...(term
@@ -67,6 +69,7 @@ function items(p, git, page) {
     case "tab":
       return [
         ["Rename", "tab.rename", { id: tg.id }],
+        ["Note", "note", { kind: "tab", id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
         ...(elsewhere(tg.space).length ? [["Move to space", "move", {}]] : []),
         ["Close", "tab.close", { id: tg.id }],
@@ -91,7 +94,7 @@ function items(p, git, page) {
 }
 
 function menuIcon(command, args) {
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : command === "move" ? "chevron-right" : command === "tab.move" ? "layers" : "terminal";
+  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : command === "move" ? "chevron-right" : command === "tab.move" ? "layers" : command === "note" ? "file-text" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 
@@ -131,6 +134,7 @@ export default class Menu extends View {
     }
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    else if (it[1] === "note") openOverlay({ mod: "notes", kind: "window", key: `note-${it[2].kind}-${it[2].id}`, width: 560, height: 440, props: it[2] });
     else run(it[1], it[2]);
   }
 
